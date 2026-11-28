@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: telegramma
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true

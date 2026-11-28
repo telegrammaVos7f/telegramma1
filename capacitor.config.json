@@ -1,0 +1,8 @@
+{
+  "appId": "su.telegramma.app",
+  "appName": "Telegramma",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}
