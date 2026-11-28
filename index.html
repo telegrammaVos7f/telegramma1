@@ -1,0 +1,3083 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Telegramma">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e1621">
+<meta name="application-name" content="Telegramma">
+<title>Telegramma</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<style>
+:root {
+  --bg:#0e1621; --bg2:#17212b; --bg3:#242f3d;
+  --accent:#2aabee; --text:#f5f5f5; --text2:#8b9aab;
+  --out:#2b5278; --in:#182533; --green:#4fae4e; --red:#e53935;
+  --header-h: 56px;
+  --nav-h: 58px;
+  --radius: 14px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --fs: clamp(14px, 3.8vw, 16px);
+  --fs-sm: clamp(12px, 3.2vw, 13px);
+  --fs-lg: clamp(16px, 4.5vw, 20px);
+}
+* { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+html, body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--fs);
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+#app {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: 100vw;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding-top: var(--safe-t);
+  padding-bottom: var(--safe-b);
+  padding-left: var(--safe-l);
+  padding-right: var(--safe-r);
+  overflow: hidden;
+  position: relative;
+}
+/* планшет / широкий экран — центрируем как приложение */
+@media (min-width: 900px) {
+  body { background: #070b10; }
+  #app {
+    max-width: 480px;
+    border-left: 1px solid rgba(255,255,255,.06);
+    border-right: 1px solid rgba(255,255,255,.06);
+    box-shadow: 0 0 80px rgba(0,0,0,.45);
+  }
+}
+@media (min-width: 1100px) {
+  #app { max-width: 980px; flex-direction: row; }
+  #app .main { flex-direction: row; width: 100%; height: 100%; }
+  #app .sidebar {
+    width: 340px; max-width: 38%; height: 100%;
+    border-right: 1px solid rgba(255,255,255,.06);
+  }
+  #app .sidebar.hidden { display: flex !important; }
+  #app .chat-area {
+    display: flex !important;
+    flex: 1;
+    min-width: 0;
+  }
+  #app .chat-area:not(.active) .messages::before {
+    content: 'Выберите чат';
+    margin: auto;
+    color: var(--text2);
+  }
+  #app .header .back { display: none !important; }
+}
+body.standalone .header { height: var(--header-h); }
+
+/* звонок — как в мессенджере, под телефон */
+#call-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: radial-gradient(120% 80% at 50% 20%, #1a2a3a 0%, #0a1018 55%, #070b10 100%);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  overflow: hidden;
+}
+#call-overlay.show { display: flex; }
+#call-stage {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+#call-remote {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #0a1018;
+}
+#call-remote.is-audio {
+  object-fit: contain;
+  opacity: 0;
+}
+#call-local {
+  position: absolute;
+  right: 12px;
+  top: calc(12px + env(safe-area-inset-top));
+  width: min(28vw, 110px);
+  height: min(38vw, 150px);
+  border-radius: 14px;
+  object-fit: cover;
+  background: #111;
+  border: 2px solid rgba(255,255,255,.28);
+  box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  z-index: 3;
+  transform: scaleX(-1);
+}
+#call-overlay.audio-only #call-local { display: none !important; }
+#call-overlay .call-top {
+  position: relative;
+  z-index: 4;
+  text-align: center;
+  color: #fff;
+  padding: calc(28px + env(safe-area-inset-top)) 16px 0;
+  pointer-events: none;
+}
+#call-overlay .call-avatar {
+  width: 88px; height: 88px; border-radius: 50%;
+  margin: 0 auto 12px;
+  background: linear-gradient(135deg, #2aabee, #1a6b9a);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 32px; font-weight: 700; color: #fff;
+  box-shadow: 0 8px 28px rgba(42,171,238,.35);
+  overflow: hidden;
+}
+#call-overlay .call-avatar img { width:100%; height:100%; object-fit:cover; }
+#call-overlay .call-info .name { font-size: 22px; font-weight: 700; letter-spacing: .2px; }
+#call-overlay .call-info .state { color: rgba(255,255,255,.7); margin-top: 6px; font-size: 14px; }
+#call-overlay .call-actions {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  gap: clamp(12px, 4vw, 20px);
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 16px max(12px, 3vw) calc(18px + var(--safe-b));
+  background: linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,.3), transparent);
+}
+#call-overlay .call-actions button {
+  width: 58px; height: 58px; border-radius: 50%; border: none;
+  cursor: pointer; background: rgba(255,255,255,.14); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 16px rgba(0,0,0,.25);
+}
+#call-overlay .call-actions button svg { width: 24px; height: 24px; }
+#call-overlay .call-actions .hang {
+  width: 68px; height: 68px; background: #e53935;
+  transform: rotate(135deg);
+}
+#call-overlay .call-actions .ok {
+  width: 68px; height: 68px; background: #4fae4e;
+}
+#call-overlay .call-actions .hang svg,
+#call-overlay .call-actions .ok svg { width: 28px; height: 28px; }
+#call-overlay .call-actions button:active { transform: scale(.94); }
+#call-overlay .call-actions .hang:active { transform: rotate(135deg) scale(.94); }
+
+#splash {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: clamp(10px, 2.5vh, 16px);
+  padding: max(16px, 4vw);
+  padding-top: calc(max(16px, 4vw) + var(--safe-t));
+  padding-bottom: calc(max(16px, 4vw) + var(--safe-b));
+  overflow-y: auto;
+}
+#splash .logo {
+  width: clamp(112px, 31vw, 148px);
+  height: clamp(112px, 31vw, 148px);
+  margin-top: clamp(28px, 7vh, 64px);
+  border-radius: 24px;
+  background: linear-gradient(135deg, #2aabee, #229ed9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(58px, 17vw, 78px);
+  box-shadow: 0 8px 32px rgba(42,171,238,.4);
+  flex-shrink: 0;
+}
+#splash h1 {
+  font-size: clamp(22px, 6.5vw, 30px);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+#splash .sub {
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  text-align: center;
+  max-width: min(320px, 92vw);
+  line-height: 1.45;
+}
+.auth-step {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 340px);
+}
+.auth-step.active { display: flex; }
+.auth-step input {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: none;
+  background: var(--bg3);
+  color: var(--text);
+  font-size: 16px;
+  outline: none;
+}
+.auth-step button, .btn {
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.auth-step button.secondary { background: var(--bg3); color: var(--text); }
+.auth-hint {
+  font-size: var(--fs-sm);
+  color: var(--text2);
+  text-align: center;
+  line-height: 1.45;
+}
+
+/* очень узкие экраны */
+@media (max-width: 360px) {
+  :root {
+    --header-h: 52px;
+    --nav-h: 54px;
+  }
+  .header .actions button { width: 34px; height: 34px; }
+  .input-bar button { width: 36px; height: 36px; }
+}
+/* ландшафт на телефоне */
+@media (max-height: 420px) and (orientation: landscape) {
+  #splash .logo { width: 108px; height: 108px; font-size: 58px; margin-top: 24px; }
+  #splash h1 { font-size: 18px; }
+  #splash { gap: 8px; padding: 10px; }
+  .bottom-nav { min-height: 48px; }
+  .bottom-nav button { min-height: 48px; padding: 4px; }
+}
+
+.main { flex:1; display:flex; overflow:hidden; min-height:0; width:100%; }
+.sidebar {
+  width:100%;
+  background:var(--bg2);
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  flex:1;
+}
+.sidebar.hidden { display:none; }
+.chat-area {
+  flex:1;
+  display:none;
+  flex-direction:column;
+  background:var(--bg);
+  min-width:0;
+  min-height:0;
+  width:100%;
+}
+.chat-area.active { display:flex; }
+
+.header {
+  height: var(--header-h);
+  min-height: var(--header-h);
+  background:var(--bg2);
+  display:flex;
+  align-items:center;
+  padding: 0 max(10px, 2.5vw);
+  gap: max(8px, 2vw);
+  border-bottom:1px solid rgba(255,255,255,.06);
+  flex-shrink:0;
+}
+.header .back {
+  display:none;
+  width:40px; height:40px;
+  border:none; background:transparent; color:var(--text);
+  font-size:22px; cursor:pointer; border-radius:50%;
+  flex-shrink:0;
+}
+@media (max-width: 1099px) {
+  .header .back { display:flex; align-items:center; justify-content:center; }
+}
+.header .avatar {
+  width: clamp(36px, 10vw, 42px);
+  height: clamp(36px, 10vw, 42px);
+  border-radius:50%; background:var(--accent);
+  display:flex; align-items:center; justify-content:center;
+  font-weight:700; font-size: var(--fs-sm); color:#fff;
+  flex-shrink:0; overflow:hidden;
+}
+.header .info { flex:1; min-width:0; }
+.header .info .name {
+  font-weight:600;
+  font-size: var(--fs-lg);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.header .info .status { font-size: var(--fs-sm); color:var(--text2); }
+.header .status.online { color:var(--green); }
+.header .actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+.header .actions button {
+  width:40px; height:40px; border:none; background:transparent;
+  color:var(--text2); border-radius:50%; cursor:pointer;
+}
+
+.list-pane { flex:1; overflow-y:auto; }
+.row-item {
+  display:flex; align-items:center; gap:12px; padding:12px 14px; cursor:pointer;
+}
+.row-item:hover, .row-item.active { background:var(--bg3); }
+.row-item .avatar {
+  width:52px; height:52px; border-radius:50%; background:var(--accent); display:flex; align-items:center; justify-content:center;
+  font-weight:700; font-size:18px; color:#fff; flex-shrink:0; position:relative; overflow:hidden;
+}
+.row-item .avatar .dot {
+  position:absolute; bottom:2px; right:2px; width:12px; height:12px; border-radius:50%;
+  background:var(--green); border:2px solid var(--bg2);
+}
+.row-item .meta { flex:1; min-width:0; }
+.row-item .meta .top { display:flex; justify-content:space-between; gap:8px; }
+.row-item .meta .name { font-weight:600; font-size:15px; }
+.row-item .meta .time { font-size:12px; color:var(--text2); }
+.row-item .meta .last { font-size:14px; color:var(--text2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+.badge {
+  min-width:20px; height:20px; border-radius:10px; background:var(--accent); color:#fff;
+  font-size:12px; font-weight:600; display:flex; align-items:center; justify-content:center; padding:0 6px;
+}
+.settings-item { display:flex; align-items:center; gap:12px; padding:12px 14px; cursor:pointer; }
+.settings-item:hover { background:var(--bg3); }
+.settings-item .icon-box {
+  width:40px; height:40px; border-radius:10px; background:var(--bg3); display:flex; align-items:center; justify-content:center; font-size:20px;
+}
+.settings-item .label { flex:1; font-size:15px; }
+.settings-item .value { font-size:13px; color:var(--text2); }
+.settings-section { padding:16px 14px 6px; font-size:12px; color:var(--text2); font-weight:600; text-transform:uppercase; letter-spacing:.4px; }
+
+.messages {
+  flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:4px;
+  background-color:var(--bg); background-size:cover; background-position:center;
+}
+.msg {
+  max-width:78%; padding:8px 12px; border-radius:12px; word-break:break-word;
+  font-size:15px; line-height:1.4; animation:fadeIn .2s ease;
+}
+@keyframes fadeIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+.msg.out { align-self:flex-end; background:var(--out); border-bottom-right-radius:4px; }
+.msg.in { align-self:flex-start; background:var(--in); border-bottom-left-radius:4px; }
+.msg .time { font-size:11px; color:rgba(255,255,255,.45); float:right; margin:4px 0 0 10px; }
+.msg img, .msg video { max-width:100%; border-radius:8px; display:block; margin-bottom:4px; max-height:280px; }
+.msg .circle-video { width:200px; height:200px; border-radius:50%; object-fit:cover; display:block; margin:0 auto 4px; border:3px solid rgba(255,255,255,.2); }
+.msg .voice { display:flex; align-items:center; gap:10px; min-width:180px; }
+.msg .voice .play {
+  width:36px; height:36px; border-radius:50%; background:rgba(255,255,255,.15); border:none; color:#fff; font-size:16px; cursor:pointer;
+}
+.msg .voice .wave { flex:1; height:28px; display:flex; align-items:center; gap:2px; }
+.msg .voice .wave span { width:3px; background:rgba(255,255,255,.5); border-radius:2px; display:block; }
+.msg.system {
+  align-self:center; background:rgba(0,0,0,.35); color:var(--text2); font-size:13px;
+  padding:6px 14px; border-radius:20px; max-width:90%; text-align:center;
+}
+
+.input-bar {
+  padding: 8px max(8px, 2vw) calc(8px + var(--safe-b));
+  background:var(--bg2);
+  display:flex;
+  align-items:flex-end;
+  gap: max(4px, 1.2vw);
+  border-top:1px solid rgba(255,255,255,.06);
+  flex-shrink:0;
+}
+.input-bar button {
+  width: clamp(38px, 11vw, 44px);
+  height: clamp(38px, 11vw, 44px);
+  border-radius:50%; border:none; background:transparent;
+  color:var(--text2); cursor:pointer; flex-shrink:0;
+  display:flex; align-items:center; justify-content:center; padding:0;
+}
+.input-bar button svg { width:22px; height:22px; display:block; }
+.input-bar .send { background:var(--accent); color:#fff; }
+.input-bar .send svg { width:20px; height:20px; }
+.input-bar .send:disabled { opacity:.4; }
+.header .actions button svg { width:20px; height:20px; display:block; margin:0 auto; }
+.header .actions button { display:flex; align-items:center; justify-content:center; }
+.input-bar textarea {
+  flex:1;
+  max-height: min(28vh, 120px);
+  min-height: clamp(38px, 11vw, 44px);
+  padding: 10px 14px;
+  border-radius: 22px;
+  border:none;
+  background:var(--bg3);
+  color:var(--text);
+  font-size: var(--fs);
+  resize:none;
+  outline:none;
+  font-family:inherit;
+  line-height:1.35;
+}
+.recording {
+  flex:1; display:flex; align-items:center; gap:10px; padding:0 12px; height:42px;
+  background:var(--bg3); border-radius:22px; color:var(--red); font-size:14px;
+}
+.recording .dot { width:10px; height:10px; border-radius:50%; background:var(--red); animation:blink 1s infinite; }
+@keyframes blink { 50%{opacity:.3} }
+
+/* превью кружка */
+#circle-overlay {
+  display:none; position:fixed; inset:0; z-index:80; background:rgba(0,0,0,.92);
+  flex-direction:column; align-items:center; justify-content:center; gap:18px;
+  padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+}
+#circle-overlay.show { display:flex; }
+#circle-preview-wrap {
+  width:min(78vw, 320px); height:min(78vw, 320px); border-radius:50%;
+  overflow:hidden; border:4px solid var(--accent);
+  box-shadow:0 0 0 6px rgba(42,171,238,.2); background:#000; position:relative;
+}
+#circle-preview {
+  width:100%; height:100%; object-fit:cover; transform:scaleX(-1);
+}
+#circle-overlay .rec-info {
+  display:flex; align-items:center; gap:10px; color:#fff; font-size:16px; font-weight:600;
+}
+#circle-overlay .rec-info .dot {
+  width:12px; height:12px; border-radius:50%; background:var(--red); animation:blink 1s infinite;
+}
+#circle-overlay .rec-actions { display:flex; gap:18px; align-items:center; }
+#circle-overlay .rec-actions button {
+  width:64px; height:64px; border-radius:50%; border:none; font-size:26px; cursor:pointer;
+}
+#circle-overlay .btn-ok { background:var(--green); color:#fff; }
+#circle-overlay .btn-cancel { background:#333; color:#fff; }
+
+.bottom-nav {
+  display:flex;
+  border-top:1px solid rgba(255,255,255,.06);
+  background:var(--bg2);
+  flex-shrink:0;
+  min-height: var(--nav-h);
+  padding-bottom: 0;
+}
+.bottom-nav button {
+  flex:1;
+  min-height: var(--nav-h);
+  padding: 8px 4px;
+  border:none;
+  background:transparent;
+  color:var(--text2);
+  font-size: clamp(10px, 2.8vw, 12px);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  cursor:pointer;
+}
+.bottom-nav button .icon { font-size: clamp(18px, 5.5vw, 22px); line-height:1; }
+.bottom-nav button.active { color:var(--accent); }
+
+.modal {
+  position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:50;
+  display:none; align-items:center; justify-content:center;
+  padding: max(12px, 3vw);
+  padding-top: calc(max(12px, 3vw) + var(--safe-t));
+  padding-bottom: calc(max(12px, 3vw) + var(--safe-b));
+}
+.modal.show { display:flex; }
+.modal-content {
+  background:var(--bg2); border-radius:16px; padding:20px; width:100%; max-width:340px;
+  display:flex; flex-direction:column; align-items:center; gap:12px; max-height:90vh; overflow-y:auto;
+}
+.modal-content h3 { font-size:18px; }
+.modal-content button {
+  width:100%; padding:12px; border:none; border-radius:10px; background:var(--accent);
+  color:#fff; font-size:15px; font-weight:600; cursor:pointer;
+}
+.modal-content .secondary { background:var(--bg3); color:var(--text); }
+.modal-content input {
+  width:100%; padding:12px; border-radius:10px; border:none; background:var(--bg3); color:var(--text); font-size:14px;
+}
+#qrcode { background:#fff; padding:12px; border-radius:12px; }
+.peer-id { font-family:monospace; font-size:13px; color:var(--text2); word-break:break-all; text-align:center; }
+#scanner-video { width:100%; max-width:300px; border-radius:12px; background:#000; }
+#scanner-canvas { display:none; }
+
+#toast {
+  position:fixed; bottom:90px; left:50%; transform:translateX(-50%);
+  background:rgba(0,0,0,.88); color:#fff; padding:10px 18px; border-radius:20px;
+  font-size:14px; z-index:200; opacity:0; transition:opacity .3s; pointer-events:none; max-width:90%; text-align:center;
+}
+#toast.show { opacity:1; }
+
+.empty {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  color:var(--text2); gap:10px; padding:40px; text-align:center; min-height:200px;
+}
+.empty .icon { font-size:56px; opacity:.3; }
+
+.wallpaper-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; width:100%; }
+.wallpaper-grid div { aspect-ratio:1; border-radius:10px; cursor:pointer; border:2px solid transparent; }
+.wallpaper-grid div.active { border-color:var(--accent); }
+
+.install-banner {
+  display:none; padding:10px 14px; background:var(--bg3); font-size:13px; color:var(--text2); align-items:center; gap:10px;
+}
+.install-banner.show { display:flex; }
+.install-banner button {
+  margin-left:auto; padding:6px 12px; border:none; border-radius:8px; background:var(--accent); color:#fff; font-size:12px; cursor:pointer;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="splash">
+    <div class="logo">✈</div>
+    <h1>Telegramma</h1>
+    <p class="sub">Чаты · звонки · голосовые · фото · QR</p>
+
+    <div class="auth-step active" id="step-welcome">
+      <button type="button" id="btn-go-login">Вход</button>
+      <button type="button" class="secondary" id="btn-go-register">Регистрация</button>
+      <p class="auth-hint">Войдите или создайте аккаунт по номеру или юзернейму.</p>
+    </div>
+
+    <!-- выбор способа входа -->
+    <div class="auth-step" id="step-login-method">
+      <button type="button" id="btn-login-phone">По номеру телефона</button>
+      <button type="button" class="secondary" id="btn-login-user">По юзернейму</button>
+      <button type="button" class="secondary" id="btn-login-method-back">Назад</button>
+    </div>
+
+    <!-- выбор способа регистрации -->
+    <div class="auth-step" id="step-reg-method">
+      <button type="button" id="btn-reg-phone">По номеру телефона</button>
+      <button type="button" class="secondary" id="btn-reg-user">По юзернейму</button>
+      <button type="button" class="secondary" id="btn-reg-method-back">Назад</button>
+    </div>
+
+    <!-- вход по юзернейму -->
+    <div class="auth-step" id="step-login">
+      <input id="login-username" type="text" placeholder="Юзернейм" maxlength="12" autocomplete="username">
+      <input id="login-password" type="password" placeholder="Пароль" maxlength="64" autocomplete="current-password">
+      <button type="button" id="btn-login">Войти</button>
+      <button type="button" class="secondary" id="btn-login-back">Назад</button>
+    </div>
+
+    <!-- регистрация по юзернейму -->
+    <div class="auth-step" id="step-register">
+      <input id="reg-username" type="text" placeholder="Юзернейм" maxlength="12" autocomplete="username">
+      <input id="reg-name" type="text" placeholder="Имя" maxlength="24" autocomplete="nickname">
+      <input id="reg-password" type="password" placeholder="Пароль" maxlength="64" autocomplete="new-password">
+      <input id="reg-password2" type="password" placeholder="Повторите пароль" maxlength="64" autocomplete="new-password">
+      <button type="button" id="btn-register">Зарегистрироваться</button>
+      <button type="button" class="secondary" id="btn-reg-back">Назад</button>
+    </div>
+
+    <!-- телефон: ввод номера -->
+    <div class="auth-step" id="step-phone">
+      <input id="phone-input" type="tel" placeholder="+7 999 123-45-67" autocomplete="tel">
+      <input id="phone-name" type="text" placeholder="Имя (при регистрации)" maxlength="24" style="display:none">
+      <button type="button" id="btn-phone-send">Получить код</button>
+      <button type="button" class="secondary" id="btn-phone-back">Назад</button>
+      <p class="auth-hint" id="phone-hint">На номер придёт SMS с кодом подтверждения.</p>
+    </div>
+
+    <!-- телефон: код -->
+    <div class="auth-step" id="step-code">
+      <p class="auth-hint" id="code-sent-to">Код отправлен</p>
+      <div class="auth-code-row" id="code-row" style="display:flex;gap:8px;justify-content:center;width:100%">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+        <input maxlength="1" class="code-d" inputmode="numeric" style="width:42px;height:48px;text-align:center;font-size:20px;border-radius:10px;border:none;background:var(--bg3);color:var(--text)">
+      </div>
+      <button type="button" id="btn-code-verify">Подтвердить</button>
+      <button type="button" class="secondary" id="btn-code-back">Изменить номер</button>
+      <p class="auth-hint" id="demo-code-box" style="color:var(--accent);font-weight:600"></p>
+    </div>
+
+    <!-- телефон: пароль после кода (регистрация) -->
+    <div class="auth-step" id="step-phone-pass">
+      <input id="phone-user" type="text" placeholder="Юзернейм" maxlength="12" autocomplete="username">
+      <input id="phone-pass" type="password" placeholder="Пароль" maxlength="64" autocomplete="new-password">
+      <input id="phone-pass2" type="password" placeholder="Повторите пароль" maxlength="64" autocomplete="new-password">
+      <button type="button" id="btn-phone-finish">Создать аккаунт</button>
+      <button type="button" class="secondary" id="btn-phone-pass-back">Назад</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="sidebar" id="sidebar">
+      <div class="header" id="my-profile-btn" style="cursor:pointer" title="Профиль">
+        <div class="avatar" id="my-avatar">?</div>
+        <div class="info">
+          <div class="name" id="my-name">—</div>
+          <div class="status" id="my-status">подключение...</div>
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-header-qr" title="Мой QR">📱</button>
+        </div>
+      </div>
+
+      <div class="install-banner" id="install-banner">
+        <span>На экран «Домой»</span>
+        <button type="button" id="btn-install">Добавить</button>
+      </div>
+
+      <div class="list-pane" id="pane-chats"></div>
+      <div class="list-pane" id="pane-contacts" style="display:none"></div>
+      <div class="list-pane" id="pane-settings" style="display:none"></div>
+
+      <div class="bottom-nav">
+        <button type="button" class="active" data-tab="chats"><span class="icon">💬</span>Чаты</button>
+        <button type="button" data-tab="contacts"><span class="icon">👥</span>Контакты</button>
+        <button type="button" data-tab="settings"><span class="icon">⚙️</span>Настройки</button>
+      </div>
+    </div>
+
+    <div class="chat-area" id="chat-area">
+      <div class="header">
+        <button type="button" class="back" id="btn-back">←</button>
+        <div class="avatar" id="chat-avatar">?</div>
+        <div class="info">
+          <div class="name" id="chat-name">—</div>
+          <div class="status" id="chat-status">офлайн</div>
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-call-audio" title="Звонок" aria-label="Звонок">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          </button>
+          <button type="button" id="btn-call-video" title="Видеозвонок" aria-label="Видеозвонок">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+          </button>
+          <button type="button" id="btn-chat-wallpaper" title="Обои" aria-label="Обои">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="messages" id="messages"></div>
+      <div class="input-bar" id="input-bar">
+        <button type="button" id="btn-attach" title="Файл" aria-label="Файл">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <input type="file" id="file-input" accept="image/*,video/*" hidden>
+        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+        <textarea id="msg-input" rows="1" placeholder="Сообщение..."></textarea>
+        <button type="button" id="btn-photo" title="Фото" aria-label="Фото">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button type="button" id="btn-voice" title="Голосовое" aria-label="Голосовое">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button type="button" class="send" id="btn-send" disabled title="Отправить" aria-label="Отправить">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="qr-modal">
+  <div class="modal-content">
+    <h3>Мой QR</h3>
+    <div id="qr-name" style="font-weight:600"></div>
+    <div id="qrcode"></div>
+    <div class="peer-id" id="my-peer-id"></div>
+    <p class="auth-hint">Друг сканирует QR или вводит ваш юзернейм</p>
+    <button type="button" id="btn-copy-id">📋 Скопировать юзернейм</button>
+    <button type="button" class="secondary" data-close="qr-modal">Закрыть</button>
+  </div>
+</div>
+
+<div class="modal" id="scan-modal">
+  <div class="modal-content">
+    <h3>Скан QR</h3>
+    <video id="scanner-video" playsinline></video>
+    <canvas id="scanner-canvas"></canvas>
+    <p class="auth-hint">Наведите камеру на QR контакта</p>
+    <button type="button" class="secondary" id="btn-scan-cancel">Отмена</button>
+  </div>
+</div>
+
+<div class="modal" id="add-modal">
+  <div class="modal-content">
+    <h3>Добавить контакт</h3>
+    <input id="add-user" type="text" placeholder="Юзернейм друга" maxlength="12">
+    <input id="add-name" type="text" placeholder="Имя (необязательно)" maxlength="24">
+    <button type="button" id="btn-add-user">Добавить</button>
+    <button type="button" class="secondary" data-close="add-modal">Отмена</button>
+  </div>
+</div>
+
+<div class="modal" id="profile-modal">
+  <div class="modal-content" style="padding:0;overflow:hidden;max-width:360px">
+    <div id="profile-banner" style="width:100%;height:140px;background:linear-gradient(135deg,#1a6b9a,#2aabee);background-size:cover;background-position:center;cursor:pointer;position:relative">
+      <div style="position:absolute;inset:0;background:linear-gradient(transparent,rgba(0,0,0,.35))"></div>
+      <div style="position:absolute;right:10px;bottom:10px;display:flex;gap:6px;z-index:2">
+        <button type="button" id="btn-banner-edit" style="border:none;border-radius:10px;padding:8px 10px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;cursor:pointer">📷 Баннер</button>
+        <button type="button" id="btn-banner-clear" style="border:none;border-radius:10px;padding:8px 10px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;cursor:pointer">✕</button>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;padding:0 20px 20px;margin-top:-48px;position:relative;z-index:1">
+      <div id="profile-avatar-wrap" style="width:96px;height:96px;border-radius:50%;border:4px solid var(--bg2);overflow:hidden;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;color:#fff;cursor:pointer;position:relative;box-shadow:0 4px 16px rgba(0,0,0,.35)">
+        <span id="profile-avatar-letter">?</span>
+        <img id="profile-avatar-img" alt="" style="display:none;width:100%;height:100%;object-fit:cover">
+        <div style="position:absolute;right:0;bottom:0;width:30px;height:30px;border-radius:50%;background:var(--accent);border:2px solid var(--bg2);display:flex;align-items:center;justify-content:center;font-size:14px">📷</div>
+      </div>
+      <h3 id="profile-name" style="margin:12px 0 2px">—</h3>
+      <div style="font-size:13px;color:var(--text2)" id="profile-user">—</div>
+      <div style="font-size:13px;color:var(--text2)" id="profile-status">—</div>
+
+      <div style="width:100%;margin-top:16px;padding:12px;background:var(--bg3);border-radius:14px">
+        <div style="font-size:12px;color:var(--text2);margin-bottom:10px;font-weight:600">ВНЕШНИЙ ВИД</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button type="button" id="btn-prof-avatar" style="padding:12px 8px">🖼️ Аватар</button>
+          <button type="button" id="btn-prof-banner" style="padding:12px 8px">🏞️ Баннер</button>
+          <button type="button" class="secondary" id="btn-prof-avatar-clear" style="padding:10px 8px">Сбросить аватар</button>
+          <button type="button" class="secondary" id="btn-prof-banner-clear" style="padding:10px 8px">Сбросить баннер</button>
+        </div>
+      </div>
+
+      <div style="width:100%;display:flex;flex-direction:column;gap:8px;margin-top:12px">
+        <button type="button" class="secondary" id="btn-prof-name">✏️ Изменить имя</button>
+        <button type="button" id="btn-prof-copy">📋 Скопировать юзернейм</button>
+        <button type="button" id="btn-prof-qr">📱 QR-код</button>
+        <button type="button" class="secondary" data-close="profile-modal">Закрыть</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="wallpaper-modal">
+  <div class="modal-content">
+    <h3>Обои чата</h3>
+    <div class="wallpaper-grid" id="wallpaper-grid"></div>
+    <button type="button" class="secondary" id="btn-wp-custom">📁 Своё фото</button>
+    <button type="button" class="secondary" id="btn-wp-reset">Сбросить</button>
+    <button type="button" class="secondary" data-close="wallpaper-modal">Закрыть</button>
+  </div>
+</div>
+
+<input type="file" id="avatar-input" accept="image/*" hidden>
+<input type="file" id="banner-input" accept="image/*" hidden>
+<input type="file" id="wallpaper-input" accept="image/*" hidden>
+
+<div class="modal" id="img-edit-modal">
+  <div class="modal-content" style="max-width:360px">
+    <h3 id="img-edit-title">Настройка фото</h3>
+    <div id="img-edit-stage" style="width:100%;background:#0a1018;border-radius:14px;overflow:hidden;position:relative;touch-action:none">
+      <canvas id="img-edit-canvas" style="display:block;width:100%;height:auto"></canvas>
+    </div>
+    <div style="width:100%;margin-top:6px">
+      <label style="font-size:13px;color:var(--text2);display:flex;justify-content:space-between">
+        <span>Масштаб</span><span id="img-zoom-val">100%</span>
+      </label>
+      <input id="img-zoom" type="range" min="100" max="250" value="100" style="width:100%;margin-top:6px">
+    </div>
+    <div style="width:100%">
+      <label style="font-size:13px;color:var(--text2)">По горизонтали</label>
+      <input id="img-pan-x" type="range" min="-50" max="50" value="0" style="width:100%;margin-top:6px">
+    </div>
+    <div style="width:100%">
+      <label style="font-size:13px;color:var(--text2)">По вертикали</label>
+      <input id="img-pan-y" type="range" min="-50" max="50" value="0" style="width:100%;margin-top:6px">
+    </div>
+    <button type="button" id="img-edit-save">Сохранить</button>
+    <button type="button" class="secondary" id="img-edit-cancel">Отмена</button>
+  </div>
+</div>
+
+<div id="circle-overlay">
+  <div class="rec-info"><span class="dot"></span> Запись кружка <span id="circle-timer">0:00</span></div>
+  <div id="circle-preview-wrap">
+    <video id="circle-preview" muted autoplay playsinline></video>
+  </div>
+  <div class="rec-actions">
+    <button type="button" class="btn-cancel" id="circle-cancel">✕</button>
+    <button type="button" class="btn-ok" id="circle-ok">✓</button>
+  </div>
+</div>
+
+<div id="call-overlay">
+  <div id="call-stage">
+    <video id="call-remote" autoplay playsinline></video>
+    <video id="call-local" autoplay playsinline muted></video>
+  </div>
+  <div class="call-top">
+    <div class="call-avatar" id="call-peer-avatar">?</div>
+    <div class="call-info">
+      <div class="name" id="call-peer-name">—</div>
+      <div class="state" id="call-state">Звонок…</div>
+    </div>
+  </div>
+  <div class="call-actions">
+    <button type="button" id="call-mute" title="Микрофон" aria-label="Микрофон">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+    </button>
+    <button type="button" id="call-cam" title="Камера" aria-label="Камера">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    </button>
+    <button type="button" class="ok" id="call-accept" style="display:none" title="Ответить" aria-label="Ответить">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 006.6 6.6l2.2-2.2a1.5 1.5 0 011.5-.36 11.5 11.5 0 003.6.58 1.5 1.5 0 011.5 1.5V21a1.5 1.5 0 01-1.5 1.5A19.5 19.5 0 013 3.5 1.5 1.5 0 014.5 2h3.7A1.5 1.5 0 019.7 3.5a11.5 11.5 0 00.58 3.6 1.5 1.5 0 01-.36 1.5L7.7 10.8z"/></svg>
+    </button>
+    <button type="button" class="hang" id="call-hang" title="Завершить" aria-label="Завершить">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 006.6 6.6l2.2-2.2a1.5 1.5 0 011.5-.36 11.5 11.5 0 003.6.58 1.5 1.5 0 011.5 1.5V21a1.5 1.5 0 01-1.5 1.5A19.5 19.5 0 013 3.5 1.5 1.5 0 014.5 2h3.7A1.5 1.5 0 019.7 3.5a11.5 11.5 0 00.58 3.6 1.5 1.5 0 01-.36 1.5L7.7 10.8z"/></svg>
+    </button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- state ----
+  var deviceId = localStorage.getItem('tb66_device') || '';
+  if (!deviceId) {
+    deviceId = 'd_' + Math.random().toString(16).slice(2) + Date.now().toString(16);
+    localStorage.setItem('tb66_device', deviceId);
+  }
+  var myName = '';
+  var myUsername = '';
+  var myPassHash = '';
+  var myAvatar = '';
+  var myBanner = '';
+  var chats = {};
+  var contacts = {};
+  var settings = { theme: 'default', globalWallpaper: '' };
+
+  var currentChat = null;
+  var mqttClient = null;
+  var mqttOnline = false;
+  var presenceTimer = null;
+  var onlineMap = {};
+  var mediaRecorder = null;
+  var recordStream = null;
+  var recordedChunks = [];
+  var isRecording = false;
+  var recordStart = 0;
+  var recordMode = null;
+  var scannerStream = null;
+  var scannerAnim = null;
+  var deferredInstall = null;
+  var wpGlobal = false;
+  var TOPIC = 'tb66/v2';
+  var MQTT_URLS = ['wss://broker.emqx.io:8084/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+
+  function profileKey(u) { return 'tb66_profile_' + u; }
+
+  function hashPass(pass) {
+    var s = 'tb66|' + String(pass || '') + '|v1';
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'p' + (h >>> 0).toString(16);
+  }
+
+  function loadSession() {
+    var sessionUser = localStorage.getItem('tb66_session') || localStorage.getItem('tb66_username') || '';
+    sessionUser = sanitizeUsername(sessionUser);
+    if (!sessionUser) return false;
+    return loadProfile(sessionUser);
+  }
+
+  function avKey(u) { return 'tb66_av_' + u; }
+  function bnKey(u) { return 'tb66_bn_' + u; }
+
+  function loadProfile(u) {
+    u = sanitizeUsername(u);
+    if (!u) return false;
+    var raw = localStorage.getItem(profileKey(u));
+    // миграция со старых ключей
+    if (!raw && localStorage.getItem('tb66_username') === u) {
+      myUsername = u;
+      myName = localStorage.getItem('tb66_name') || u;
+      myPassHash = localStorage.getItem('tb66_pass_' + u) || '';
+      myAvatar = localStorage.getItem(avKey(u)) || localStorage.getItem('tb66_avatar') || '';
+      myBanner = localStorage.getItem(bnKey(u)) || localStorage.getItem('tb66_banner') || '';
+      try { chats = JSON.parse(localStorage.getItem('tb66_chats') || '{}') || {}; } catch (e) { chats = {}; }
+      try { contacts = JSON.parse(localStorage.getItem('tb66_contacts') || '{}') || {}; } catch (e) { contacts = {}; }
+      try { settings = Object.assign({ theme: 'default', globalWallpaper: '' }, JSON.parse(localStorage.getItem('tb66_settings') || '{}')); } catch (e) {}
+      saveProfile();
+      return true;
+    }
+    if (!raw) {
+      // профиль без JSON, но есть сохранённые фото
+      if (localStorage.getItem(avKey(u)) || localStorage.getItem(bnKey(u)) || localStorage.getItem('tb66_pass_' + u)) {
+        myUsername = u;
+        myName = localStorage.getItem('tb66_name') || u;
+        myPassHash = localStorage.getItem('tb66_pass_' + u) || '';
+        myAvatar = localStorage.getItem(avKey(u)) || '';
+        myBanner = localStorage.getItem(bnKey(u)) || '';
+        chats = {};
+        contacts = {};
+        return true;
+      }
+      return false;
+    }
+    try {
+      var p = JSON.parse(raw);
+      myUsername = u;
+      myName = p.name || u;
+      myPassHash = p.passHash || localStorage.getItem('tb66_pass_' + u) || '';
+      // фото: сначала отдельные ключи (надёжнее), потом из профиля
+      myAvatar = localStorage.getItem(avKey(u)) || p.avatar || '';
+      myBanner = localStorage.getItem(bnKey(u)) || p.banner || '';
+      myPhone = p.phone || myPhone || '';
+      chats = p.chats || {};
+      contacts = p.contacts || {};
+      settings = Object.assign({ theme: 'default', globalWallpaper: '' }, p.settings || {});
+      localStorage.setItem('tb66_session', u);
+      localStorage.setItem('tb66_username', u);
+      localStorage.setItem('tb66_name', myName);
+      if (myPhone) {
+        try { localStorage.setItem(phoneKey(myPhone), u); } catch (e) {}
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function saveProfile() {
+    if (!myUsername) return;
+    var clean = {}, id, c, msgs;
+    for (id in chats) {
+      if (!Object.prototype.hasOwnProperty.call(chats, id)) continue;
+      c = chats[id];
+      msgs = (c.messages || []).slice(-80).map(function (m) {
+        if (m.type === 'text' || m.type === 'system') return m;
+        if (Date.now() - (m.time || 0) < 86400000 * 3) return m;
+        return { id: m.id, from: m.from, type: m.type, text: m.text || 'медиа', data: null, time: m.time };
+      });
+      clean[id] = {
+        name: c.name,
+        lastTime: c.lastTime,
+        unread: c.unread || 0,
+        wallpaper: c.wallpaper || '',
+        messages: msgs
+      };
+    }
+    // фото всегда отдельными ключами — так не теряются при выходе/входе
+    try {
+      if (myAvatar) localStorage.setItem(avKey(myUsername), myAvatar);
+      else localStorage.removeItem(avKey(myUsername));
+    } catch (e) {}
+    try {
+      if (myBanner) localStorage.setItem(bnKey(myUsername), myBanner);
+      else localStorage.removeItem(bnKey(myUsername));
+    } catch (e) {}
+    try {
+      if (myPassHash) localStorage.setItem('tb66_pass_' + myUsername, myPassHash);
+      localStorage.setItem('tb66_session', myUsername);
+      localStorage.setItem('tb66_username', myUsername);
+      localStorage.setItem('tb66_name', myName);
+    } catch (e) {}
+
+    var payload = {
+      name: myName,
+      passHash: myPassHash || '',
+      phone: myPhone || '',
+      hasAvatar: !!myAvatar,
+      hasBanner: !!myBanner,
+      chats: clean,
+      contacts: contacts,
+      settings: settings,
+      updated: Date.now()
+    };
+    try {
+      localStorage.setItem(profileKey(myUsername), JSON.stringify(payload));
+      localStorage.setItem('tb66_chats', JSON.stringify(clean));
+      localStorage.setItem('tb66_contacts', JSON.stringify(contacts));
+      localStorage.setItem('tb66_settings', JSON.stringify(settings));
+    } catch (e) {
+      try {
+        payload.chats = {};
+        for (id in clean) {
+          payload.chats[id] = {
+            name: clean[id].name,
+            lastTime: clean[id].lastTime,
+            unread: clean[id].unread,
+            wallpaper: '',
+            messages: (clean[id].messages || []).filter(function (m) { return m.type === 'text'; }).slice(-20)
+          };
+        }
+        localStorage.setItem(profileKey(myUsername), JSON.stringify(payload));
+      } catch (e2) {}
+    }
+  }
+
+  var WALLPAPERS = [
+    { id: 'w1', css: 'linear-gradient(160deg,#0e1621,#1b3a4b)' },
+    { id: 'w2', css: 'linear-gradient(160deg,#1a1025,#3d2a5c)' },
+    { id: 'w3', css: 'linear-gradient(160deg,#0f1f12,#1e3d2a)' },
+    { id: 'w4', css: 'linear-gradient(160deg,#2a1810,#5c3a2a)' },
+    { id: 'w5', css: 'linear-gradient(160deg,#101820,#2a4a6b)' },
+    { id: 'w6', css: 'radial-gradient(circle at 30% 20%,#2aabee33,#0e1621)' }
+  ];
+  var THEMES = {
+    default: { bg:'#0e1621', bg2:'#17212b', bg3:'#242f3d', accent:'#2aabee', out:'#2b5278', in:'#182533' },
+    night:   { bg:'#000', bg2:'#111', bg3:'#1c1c1c', accent:'#5eb5f7', out:'#1c3a5c', in:'#161616' },
+    rose:    { bg:'#1a1216', bg2:'#241820', bg3:'#33202c', accent:'#ff6b9d', out:'#5c2a40', in:'#2a1820' },
+    forest:  { bg:'#0f1612', bg2:'#16201a', bg3:'#1e2c24', accent:'#3dd68c', out:'#1e4d38', in:'#142018' }
+  };
+
+  // ---- utils ----
+  function $(id) { return document.getElementById(id); }
+  function toast(msg, ms) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(function () { t.classList.remove('show'); }, ms || 2600);
+  }
+  function openModal(id) { $(id).classList.add('show'); }
+  function closeModal(id) { $(id).classList.remove('show'); }
+  function initials(name) { return String(name || '?').slice(0, 2).toUpperCase(); }
+  function formatTime(ts) {
+    try { return new Date(ts).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }); }
+    catch (e) { return ''; }
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function sanitizeUsername(u) {
+    return String(u || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 12);
+  }
+  function shortRandomId() {
+    var c = 'abcdefghijklmnopqrstuvwxyz0123456789', s = '', i;
+    for (i = 0; i < 6; i++) s += c[Math.floor(Math.random() * c.length)];
+    return s;
+  }
+  function saveChats() { saveProfile(); }
+  function saveContacts() { saveProfile(); }
+  function saveSettings() { saveProfile(); }
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = reject;
+      r.readAsDataURL(blob);
+    });
+  }
+  function resizeImage(file, maxSide, quality) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var w = img.width, h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w > h) { h = Math.round(h * maxSide / w); w = maxSide; }
+          else { w = Math.round(w * maxSide / h); h = maxSide; }
+        }
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+
+  // ---- auth ----
+  function showAuthStep(id) {
+    document.querySelectorAll('.auth-step').forEach(function (el) { el.classList.remove('active'); });
+    var step = $(id);
+    if (step) step.classList.add('active');
+  }
+
+  var phoneMode = 'login'; // login | register
+  var pendingPhone = '';
+  var pendingCode = '';
+  var pendingPhoneName = '';
+  var myPhone = '';
+
+  function normalizePhone(p) {
+    var d = String(p || '').replace(/\D/g, '');
+    if (d.length === 11 && d[0] === '8') d = '7' + d.slice(1);
+    if (d.length === 10) d = '7' + d;
+    return d;
+  }
+  function phoneKey(p) { return 'tb66_phone_' + normalizePhone(p); }
+  function formatPhonePretty(p) {
+    var d = normalizePhone(p);
+    if (d.length === 11) return '+' + d[0] + ' ' + d.slice(1, 4) + ' ' + d.slice(4, 7) + '-' + d.slice(7, 9) + '-' + d.slice(9);
+    return '+' + d;
+  }
+  function getCodeDigits() {
+    var digits = '';
+    document.querySelectorAll('.code-d').forEach(function (el) { digits += (el.value || '').replace(/\D/g, ''); });
+    return digits;
+  }
+  function clearCodeDigits() {
+    document.querySelectorAll('.code-d').forEach(function (el) { el.value = ''; });
+  }
+  function bindCodeInputs() {
+    var inputs = document.querySelectorAll('.code-d');
+    inputs.forEach(function (inp, idx) {
+      inp.oninput = function () {
+        inp.value = inp.value.replace(/\D/g, '').slice(0, 1);
+        if (inp.value && idx < inputs.length - 1) inputs[idx + 1].focus();
+        if (getCodeDigits().length === 6) verifyPhoneCode();
+      };
+      inp.onkeydown = function (e) {
+        if (e.key === 'Backspace' && !inp.value && idx > 0) inputs[idx - 1].focus();
+      };
+    });
+  }
+
+  async function sendPhoneCode() {
+    var raw = ($('phone-input').value || '').trim();
+    var phone = normalizePhone(raw);
+    if (phone.length < 10) { toast('Введите номер телефона'); return; }
+    pendingPhone = phone;
+    pendingPhoneName = ($('phone-name').value || '').trim();
+    pendingCode = '';
+    $('btn-phone-send').disabled = true;
+    $('btn-phone-send').textContent = 'Отправка…';
+    try {
+      var response = await fetch('/api/sms/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+' + phone })
+      });
+      var result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Не удалось отправить SMS');
+      $('code-sent-to').textContent = 'Код отправлен на ' + formatPhonePretty(phone);
+      $('demo-code-box').textContent = 'Введите код из SMS';
+      clearCodeDigits();
+      showAuthStep('step-code');
+      bindCodeInputs();
+      setTimeout(function () { var first = document.querySelector('.code-d'); if (first) first.focus(); }, 200);
+      toast('SMS отправлено');
+    } catch (err) {
+      toast(err.message || 'Ошибка SMS-шлюза');
+    } finally {
+      $('btn-phone-send').disabled = false;
+      $('btn-phone-send').textContent = 'Получить код';
+    }
+  }
+
+  async function verifyPhoneCode() {
+    var entered = getCodeDigits();
+    if (entered.length !== 6) { toast('Введите 6-значный код'); return; }
+    try {
+      var response = await fetch('/api/sms/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+' + pendingPhone, code: entered })
+      });
+      var result = await response.json();
+      if (!response.ok || !result.verified) { toast(result.error || 'Неверный код'); return; }
+    } catch (err) {
+      toast('Не удалось проверить код. Проверьте соединение.');
+      return;
+    }
+
+    var mappedUser = localStorage.getItem(phoneKey(pendingPhone));
+    if (phoneMode === 'login') {
+      if (mappedUser && loadProfile(mappedUser)) {
+        myPhone = pendingPhone;
+        saveProfile();
+        toast('С возвращением!');
+        enterApp();
+        return;
+      }
+      toast('Аккаунт на этом устройстве не найден. Зарегистрируйтесь.');
+      phoneMode = 'register';
+      $('phone-name').style.display = '';
+      showAuthStep('step-phone');
+      return;
+    }
+    if (!pendingPhoneName) {
+      var n = ($('phone-name').value || '').trim();
+      if (n) pendingPhoneName = n;
+    }
+    showAuthStep('step-phone-pass');
+  }
+
+  function finishPhoneRegister() {
+    var u = sanitizeUsername($('phone-user').value);
+    var pass = ($('phone-pass').value || '');
+    var pass2 = ($('phone-pass2').value || '');
+    var name = pendingPhoneName || u;
+    if (u.length < 3) { toast('Юзернейм: минимум 3 символа'); return; }
+    if (pass.length < 4) { toast('Пароль: минимум 4 символа'); return; }
+    if (pass !== pass2) { toast('Пароли не совпадают'); return; }
+    if (localStorage.getItem(profileKey(u))) {
+      toast('Юзернейм занят, выберите другой');
+      return;
+    }
+
+    myUsername = u;
+    myName = name;
+    myPassHash = hashPass(pass);
+    myPhone = pendingPhone;
+    myAvatar = localStorage.getItem(avKey(u)) || '';
+    myBanner = localStorage.getItem(bnKey(u)) || '';
+    chats = {};
+    contacts = {};
+    try { localStorage.setItem(phoneKey(pendingPhone), u); } catch (e) {}
+    saveProfile();
+    toast('Аккаунт создан');
+    enterApp();
+  }
+
+  function registryTopic(user) { return TOPIC + '/registry/' + user; }
+
+  function checkUsernameAvailable(u) {
+    return new Promise(function (resolve) {
+      if (typeof mqtt === 'undefined') { resolve({ ok: true, offline: true }); return; }
+      var done = false;
+      var c;
+      try {
+        c = mqtt.connect(MQTT_URLS[0], {
+          clientId: 'tb66_chk_' + Math.random().toString(16).slice(2, 8),
+          connectTimeout: 6000,
+          clean: true
+        });
+      } catch (e) {
+        resolve({ ok: true, offline: true });
+        return;
+      }
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        try { c.end(true); } catch (e) {}
+        resolve({ ok: true, offline: true });
+      }, 7000);
+      c.on('connect', function () {
+        try { c.subscribe(registryTopic(u), { qos: 1 }); } catch (e) {}
+        // чуть ждём retained
+        setTimeout(function () {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          try { c.end(true); } catch (e) {}
+          resolve({ ok: true, offline: true });
+        }, 1500);
+      });
+      c.on('message', function (topic, buf) {
+        if (done) return;
+        if (topic !== registryTopic(u)) return;
+        var data;
+        try { data = JSON.parse(buf.toString()); } catch (e) { return; }
+        done = true;
+        clearTimeout(timer);
+        try { c.end(true); } catch (e) {}
+        var same = !!(data && data.deviceId && data.deviceId === deviceId);
+        resolve({
+          ok: same || !data,
+          sameDevice: same,
+          data: data || null,
+          owner: data && data.name ? data.name : u
+        });
+      });
+      c.on('error', function () {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ ok: true, offline: true });
+      });
+    });
+  }
+
+  function loginWithUsername() {
+    var u = sanitizeUsername($('login-username').value);
+    var pass = ($('login-password').value || '');
+    if (u.length < 3) { toast('Введите юзернейм'); return; }
+    if (!pass) { toast('Введите пароль'); return; }
+
+    var btn = $('btn-login');
+    if (btn) { btn.disabled = true; btn.textContent = 'Вход…'; }
+
+    var ph = hashPass(pass);
+
+    // 1) Локальный аккаунт на этом телефоне
+    if (localStorage.getItem(profileKey(u))) {
+      if (!loadProfile(u)) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+        toast('Не удалось открыть аккаунт');
+        return;
+      }
+      // старый аккаунт без пароля — привязываем пароль и входим
+      if (!myPassHash) {
+        myPassHash = ph;
+        saveProfile();
+        if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+        toast('С возвращением!');
+        enterApp();
+        return;
+      }
+      if (myPassHash !== ph) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+        toast('Неверный пароль');
+        return;
+      }
+      if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+      toast('С возвращением!');
+      enterApp();
+      return;
+    }
+
+    // 2) Нет локально — проверяем по сети (пароль, НЕ «занят»)
+    checkUsernameAvailable(u).then(function (res) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+      var data = res.data;
+      if (data && data.passHash) {
+        if (data.passHash === ph) {
+          myUsername = u;
+          myName = data.name || u;
+          myPassHash = ph;
+          myAvatar = localStorage.getItem(avKey(u)) || '';
+          myBanner = localStorage.getItem(bnKey(u)) || '';
+          if (!localStorage.getItem(profileKey(u))) {
+            chats = {};
+            contacts = {};
+          } else {
+            loadProfile(u);
+            myPassHash = ph;
+          }
+          saveProfile();
+          toast('С возвращением!');
+          enterApp();
+          return;
+        }
+        toast('Неверный пароль');
+        return;
+      }
+      toast('Аккаунт не найден. Нажмите «Регистрация».');
+    }).catch(function () {
+      if (btn) { btn.disabled = false; btn.textContent = 'Войти'; }
+      toast('Нет связи. Попробуйте ещё раз.');
+    });
+  }
+
+  function registerWithUsername() {
+    var u = sanitizeUsername($('reg-username').value);
+    var name = ($('reg-name').value || '').trim();
+    var pass = ($('reg-password').value || '');
+    var pass2 = ($('reg-password2').value || '');
+    if (u.length < 3) { toast('Юзернейм: минимум 3 символа'); return; }
+    if (!name) { toast('Введите имя'); return; }
+    if (pass.length < 4) { toast('Пароль: минимум 4 символа'); return; }
+    if (pass !== pass2) { toast('Пароли не совпадают'); return; }
+
+    var btn = $('btn-register');
+    if (btn) { btn.disabled = true; btn.textContent = 'Проверка…'; }
+
+    var ph = hashPass(pass);
+
+    // уже есть на телефоне → на вход
+    if (localStorage.getItem(profileKey(u))) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Зарегистрироваться'; }
+      toast('Аккаунт уже есть — войдите');
+      showAuthStep('step-login');
+      $('login-username').value = u;
+      return;
+    }
+
+    checkUsernameAvailable(u).then(function (res) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Зарегистрироваться'; }
+      // занят другим человеком (другой пароль)
+      if (res.data && res.data.passHash && res.data.passHash !== ph && res.data.deviceId !== deviceId) {
+        toast('Такой юзернейм уже занят');
+        return;
+      }
+      // ваш же аккаунт (тот же пароль) → вход
+      if (res.data && res.data.passHash === ph) {
+        myUsername = u;
+        myName = name || res.data.name || u;
+        myPassHash = ph;
+        if (!loadProfile(u)) {
+          chats = {};
+          contacts = {};
+        }
+        saveProfile();
+        toast('С возвращением!');
+        enterApp();
+        return;
+      }
+      // новый
+      myUsername = u;
+      myName = name;
+      myPassHash = ph;
+      myAvatar = '';
+      myBanner = '';
+      chats = {};
+      contacts = {};
+      settings = settings || { theme: 'default', globalWallpaper: '' };
+      saveProfile();
+      toast('Аккаунт создан');
+      enterApp();
+    }).catch(function () {
+      if (btn) { btn.disabled = false; btn.textContent = 'Зарегистрироваться'; }
+      myUsername = u;
+      myName = name;
+      myPassHash = ph;
+      chats = {};
+      contacts = {};
+      saveProfile();
+      enterApp();
+    });
+  }
+
+  var autoTimerFast = null;
+  var autoTimerSlow = null;
+
+  function refreshOnlineUi() {
+    // почистить протухшие online
+    var now = Date.now();
+    Object.keys(onlineMap).forEach(function (u) {
+      if (now - onlineMap[u] > 45000) delete onlineMap[u];
+    });
+    if (currentChat) updateChatStatus(currentChat, isOnline(currentChat));
+    // обновить списки, если открыты
+    var paneChats = $('pane-chats');
+    var paneContacts = $('pane-contacts');
+    if (paneChats && paneChats.style.display !== 'none') renderChats();
+    if (paneContacts && paneContacts.style.display !== 'none') renderContacts();
+    // статус себя
+    if (mqttOnline) setStatus('в сети · @' + myUsername, true);
+    applyMyAvatarUI();
+    if ($('profile-modal') && $('profile-modal').classList.contains('show')) {
+      applyMyBannerUI();
+      var pn = $('profile-name'); if (pn) pn.textContent = myName || '—';
+      var pu = $('profile-user'); if (pu) pu.textContent = '@' + (myUsername || '—');
+      var ps = $('profile-status'); if (ps) ps.textContent = ($('my-status') && $('my-status').textContent) || '—';
+    }
+  }
+
+  function startAutoUpdate() {
+    if (autoTimerFast) clearInterval(autoTimerFast);
+    if (autoTimerSlow) clearInterval(autoTimerSlow);
+    // обновление UI каждую секунду
+    autoTimerFast = setInterval(function () {
+      if (!myUsername) return;
+      refreshOnlineUi();
+    }, 1000);
+    // фоновая синхронизация с облаком
+    autoTimerSlow = setInterval(function () {
+      if (!myUsername) return;
+      saveProfile();
+      if (mqttClient && mqttClient.connected) {
+        pullCloudSync();
+        pushCloudSync();
+        publishPresence(true);
+      } else if (myUsername) {
+        initMqtt();
+      }
+    }, 8000);
+  }
+
+  // ---- звонки (WebRTC + MQTT сигналинг) ----
+  var pc = null;
+  var localStream = null;
+  var callPeer = null;
+  var callVideo = false;
+  var callIncoming = false;
+  var mutedMic = false;
+  var camOff = false;
+
+  function callTopic(user) { return TOPIC + '/call/' + user; }
+
+  function ensureCallPc() {
+    if (pc) return pc;
+    pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    });
+    pc.onicecandidate = function (e) {
+      if (e.candidate && callPeer) {
+        mqttSendCall(callPeer, { type: 'ice', candidate: e.candidate, from: myUsername });
+      }
+    };
+    pc.ontrack = function (e) {
+      var remote = $('call-remote');
+      if (remote) {
+        remote.srcObject = e.streams[0] || (e.track ? new MediaStream([e.track]) : null);
+        remote.classList.toggle('is-audio', !callVideo);
+        remote.play().catch(function () {});
+        setCallState(callVideo ? 'Видеозвонок' : 'Разговор');
+      }
+    };
+    pc.onconnectionstatechange = function () {
+      var st = pc && pc.connectionState;
+      if (st === 'connected') setCallState(callVideo ? 'Видеозвонок' : 'Разговор');
+      if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+        if (st === 'failed') toast('Не удалось соединить звонок');
+      }
+    };
+    return pc;
+  }
+
+  function mqttSendCall(toUser, payload) {
+    if (!mqttClient || !mqttClient.connected) {
+      toast('Нет сети для звонка');
+      return false;
+    }
+    mqttClient.publish(callTopic(toUser), JSON.stringify(payload), { qos: 1 });
+    return true;
+  }
+
+  function showCallUi(name, incoming, video) {
+    callIncoming = !!incoming;
+    var n = name || callPeer || '—';
+    $('call-peer-name').textContent = n;
+    var av = $('call-peer-avatar');
+    if (av) av.textContent = initials(n);
+    $('call-accept').style.display = incoming ? '' : 'none';
+    $('call-cam').style.display = video ? '' : 'none';
+    var ov = $('call-overlay');
+    ov.classList.toggle('audio-only', !video);
+    var remote = $('call-remote');
+    if (remote) remote.classList.toggle('is-audio', !video);
+    var local = $('call-local');
+    if (local) local.style.display = video ? '' : 'none';
+    ov.classList.add('show');
+    setCallState(incoming ? (video ? 'Входящий видеозвонок…' : 'Входящий звонок…') : 'Соединение…');
+  }
+
+  function setCallState(t) {
+    var el = $('call-state');
+    if (el) el.textContent = t;
+  }
+
+  function stopCallMedia() {
+    if (localStream) {
+      localStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      localStream = null;
+    }
+    var local = $('call-local');
+    var remote = $('call-remote');
+    if (local) local.srcObject = null;
+    if (remote) remote.srcObject = null;
+    if (pc) {
+      try { pc.close(); } catch (e) {}
+      pc = null;
+    }
+  }
+
+  function endCall(notify) {
+    if (notify && callPeer) {
+      mqttSendCall(callPeer, { type: 'hangup', from: myUsername });
+    }
+    stopCallMedia();
+    $('call-overlay').classList.remove('show');
+    callPeer = null;
+    callIncoming = false;
+    mutedMic = false;
+    camOff = false;
+  }
+
+  async function startCall(peerId, video) {
+    if (!peerId || peerId === myUsername) return;
+    if (!mqttOnline) { toast('Нет сети'); return; }
+    callPeer = peerId;
+    callVideo = !!video;
+    callIncoming = false;
+    showCallUi((chats[peerId] && chats[peerId].name) || peerId, false, callVideo);
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: callVideo ? { facingMode: 'user', width: 640, height: 480 } : false
+      });
+      var local = $('call-local');
+      if (local) {
+        local.srcObject = localStream;
+        local.style.display = callVideo ? '' : 'none';
+        local.play().catch(function () {});
+      }
+      var conn = ensureCallPc();
+      localStream.getTracks().forEach(function (track) { conn.addTrack(track, localStream); });
+      var offer = await conn.createOffer();
+      await conn.setLocalDescription(offer);
+      mqttSendCall(peerId, {
+        type: 'offer',
+        sdp: offer,
+        video: callVideo,
+        from: myUsername,
+        name: myName
+      });
+      setCallState('Вызов…');
+    } catch (e) {
+      toast('Нет доступа к ' + (callVideo ? 'камере/микрофону' : 'микрофону'));
+      endCall(false);
+    }
+  }
+
+  async function acceptCall() {
+    if (!callPeer) return;
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: callVideo ? { facingMode: 'user', width: 640, height: 480 } : false
+      });
+      var local = $('call-local');
+      if (local) {
+        local.srcObject = localStream;
+        local.style.display = callVideo ? '' : 'none';
+        local.play().catch(function () {});
+      }
+      var conn = ensureCallPc();
+      localStream.getTracks().forEach(function (track) { conn.addTrack(track, localStream); });
+      var answer = await conn.createAnswer();
+      await conn.setLocalDescription(answer);
+      mqttSendCall(callPeer, { type: 'answer', sdp: answer, from: myUsername });
+      $('call-accept').style.display = 'none';
+      setCallState(callVideo ? 'Видеозвонок' : 'Разговор');
+      callIncoming = false;
+    } catch (e) {
+      toast('Не удалось ответить');
+      endCall(true);
+    }
+  }
+
+  async function handleCallSignal(data) {
+    if (!data || !data.from || data.from === myUsername) return;
+    if (data.type === 'hangup') {
+      if (callPeer === data.from) {
+        toast('Звонок завершён');
+        endCall(false);
+      }
+      return;
+    }
+    if (data.type === 'offer') {
+      // входящий
+      if (callPeer && callPeer !== data.from) {
+        mqttSendCall(data.from, { type: 'hangup', from: myUsername });
+        return;
+      }
+      callPeer = data.from;
+      callVideo = !!data.video;
+      showCallUi(data.name || data.from, true, callVideo);
+      try {
+        var conn = ensureCallPc();
+        await conn.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      } catch (e) {
+        endCall(true);
+      }
+      return;
+    }
+    if (data.type === 'answer') {
+      if (!pc || callPeer !== data.from) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        setCallState(callVideo ? 'Видеозвонок' : 'Разговор');
+      } catch (e) {}
+      return;
+    }
+    if (data.type === 'ice') {
+      if (!pc || callPeer !== data.from || !data.candidate) return;
+      try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (e) {}
+    }
+  }
+
+  function requestAppFullscreen() {
+    try {
+      var el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } catch (e) {}
+  }
+
+  function enterApp() {
+    if (!myUsername) {
+      toast('Нет юзернейма');
+      return;
+    }
+    if (!myName) myName = myUsername;
+    localStorage.setItem('tb66_session', myUsername);
+    localStorage.setItem('tb66_username', myUsername);
+    localStorage.setItem('tb66_name', myName);
+    saveProfile();
+    $('my-name').textContent = myName + ' · @' + myUsername;
+    applyMyAvatarUI();
+    applyTheme();
+    $('splash').style.display = 'none';
+    initMqtt();
+    renderAll();
+    bindInputEvents();
+    startAutoUpdate();
+    // на весь экран (если браузер разрешит)
+    setTimeout(requestAppFullscreen, 400);
+  }
+
+  function publishRegistry() {
+    if (!mqttClient || !mqttClient.connected || !myUsername) return;
+    mqttClient.publish(registryTopic(myUsername), JSON.stringify({
+      deviceId: deviceId,
+      name: myName,
+      user: myUsername,
+      passHash: myPassHash || '',
+      hasAvatar: !!myAvatar,
+      hasBanner: !!myBanner,
+      t: Date.now()
+    }), { qos: 1, retain: true });
+  }
+
+  function avatarTopic(user) { return TOPIC + '/avatar/' + user; }
+  function bannerTopic(user) { return TOPIC + '/banner/' + user; }
+  function syncpackTopic(user) { return TOPIC + '/sync/' + user; }
+
+  // сжатие dataURL до лимита брокера
+  function shrinkDataUrl(dataUrl, maxSide, quality) {
+    return new Promise(function (resolve) {
+      if (!dataUrl || dataUrl.indexOf('data:image') !== 0) { resolve(dataUrl || ''); return; }
+      var img = new Image();
+      img.onload = function () {
+        var w = img.width, h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w > h) { h = Math.round(h * maxSide / w); w = maxSide; }
+          else { w = Math.round(w * maxSide / h); h = maxSide; }
+        }
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        var q = quality;
+        var out = c.toDataURL('image/jpeg', q);
+        // если всё ещё большое — сильнее жмём
+        while (out.length > 120000 && q > 0.45) {
+          q -= 0.1;
+          out = c.toDataURL('image/jpeg', q);
+        }
+        resolve(out);
+      };
+      img.onerror = function () { resolve(dataUrl); };
+      img.src = dataUrl;
+    });
+  }
+
+  function pushCloudSync() {
+    if (!mqttClient || !mqttClient.connected || !myUsername) return;
+    publishRegistry();
+
+    // контакты без тяжёлых данных
+    var lightContacts = {};
+    Object.keys(contacts || {}).forEach(function (id) {
+      lightContacts[id] = { name: (contacts[id] && contacts[id].name) || id, added: (contacts[id] && contacts[id].added) || Date.now() };
+    });
+    try {
+      mqttClient.publish(syncpackTopic(myUsername), JSON.stringify({
+        name: myName,
+        passHash: myPassHash || '',
+        contacts: lightContacts,
+        settings: settings || {},
+        t: Date.now()
+      }), { qos: 1, retain: true });
+    } catch (e) {}
+
+    // аватар / баннер отдельными retained-топиками
+    shrinkDataUrl(myAvatar, 200, 0.7).then(function (av) {
+      if (!mqttClient || !mqttClient.connected) return;
+      try {
+        if (av) mqttClient.publish(avatarTopic(myUsername), av, { qos: 0, retain: true });
+        else mqttClient.publish(avatarTopic(myUsername), '', { qos: 0, retain: true });
+      } catch (e) {}
+    });
+    shrinkDataUrl(myBanner, 640, 0.65).then(function (bn) {
+      if (!mqttClient || !mqttClient.connected) return;
+      try {
+        if (bn) mqttClient.publish(bannerTopic(myUsername), bn, { qos: 0, retain: true });
+        else mqttClient.publish(bannerTopic(myUsername), '', { qos: 0, retain: true });
+      } catch (e) {}
+    });
+  }
+
+  function pullCloudSync() {
+    if (!mqttClient || !mqttClient.connected || !myUsername) return;
+    try {
+      mqttClient.subscribe(avatarTopic(myUsername), { qos: 0 });
+      mqttClient.subscribe(bannerTopic(myUsername), { qos: 0 });
+      mqttClient.subscribe(syncpackTopic(myUsername), { qos: 0 });
+    } catch (e) {}
+  }
+
+  function handleCloudSyncMessage(topic, text) {
+    if (!myUsername) return;
+    var changed = false;
+    if (topic === avatarTopic(myUsername)) {
+      if (text && text.indexOf('data:image') === 0 && text !== myAvatar) {
+        myAvatar = text;
+        try { localStorage.setItem(avKey(myUsername), myAvatar); } catch (e) {}
+        applyMyAvatarUI();
+        changed = true;
+      }
+      return;
+    }
+    if (topic === bannerTopic(myUsername)) {
+      if (text && text.indexOf('data:image') === 0 && text !== myBanner) {
+        myBanner = text;
+        try { localStorage.setItem(bnKey(myUsername), myBanner); } catch (e) {}
+        applyMyBannerUI();
+        changed = true;
+      }
+      return;
+    }
+    if (topic === syncpackTopic(myUsername)) {
+      try {
+        var data = JSON.parse(text);
+        if (data.name && data.name !== myName) {
+          myName = data.name;
+          var el = $('my-name');
+          if (el) el.textContent = myName + ' · @' + myUsername;
+          var pn = $('profile-name');
+          if (pn) pn.textContent = myName;
+          changed = true;
+        }
+        if (data.contacts && typeof data.contacts === 'object') {
+          Object.keys(data.contacts).forEach(function (id) {
+            if (!contacts[id]) {
+              contacts[id] = data.contacts[id];
+              changed = true;
+            }
+          });
+          if (changed) renderContacts();
+        }
+        if (data.settings && typeof data.settings === 'object') {
+          settings = Object.assign(settings || {}, data.settings);
+          applyTheme();
+          changed = true;
+        }
+        if (changed) saveProfile();
+      } catch (e) {}
+    }
+  }
+
+  // ---- mqtt global ----
+  function setStatus(text, online) {
+    var el = $('my-status');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('online', !!online);
+  }
+  function inboxTopic(user) { return TOPIC + '/inbox/' + user; }
+  function presenceTopic(user) { return TOPIC + '/presence/' + user; }
+
+  function initMqtt() {
+    setStatus('подключение…', false);
+    if (typeof mqtt === 'undefined') {
+      setStatus('ошибка библиотеки', false);
+      toast('Не загрузился MQTT. Проверьте интернет и обновите страницу.');
+      return;
+    }
+    if (mqttClient) {
+      try { mqttClient.end(true); } catch (e) {}
+      mqttClient = null;
+    }
+
+    var clientId = 'tb66_' + myUsername + '_' + Math.random().toString(16).slice(2, 8);
+    var urlIndex = 0;
+
+    function connectNext() {
+      var url = MQTT_URLS[urlIndex % MQTT_URLS.length];
+      try {
+        mqttClient = mqtt.connect(url, {
+          clientId: clientId,
+          clean: true,
+          connectTimeout: 10000,
+          reconnectPeriod: 4000,
+          keepalive: 30
+        });
+      } catch (e) {
+        urlIndex++;
+        setTimeout(connectNext, 1500);
+        return;
+      }
+
+      mqttClient.on('connect', function () {
+        mqttOnline = true;
+        setStatus('в сети · @' + myUsername, true);
+        var pid = $('my-peer-id'); if (pid) pid.textContent = '@' + myUsername;
+        var pu = $('profile-user'); if (pu) pu.textContent = '@' + myUsername;
+        try { mqttClient.subscribe(inboxTopic(myUsername), { qos: 1 }); } catch (e) {}
+        try { mqttClient.subscribe(callTopic(myUsername), { qos: 1 }); } catch (e) {}
+        Object.keys(contacts).forEach(function (u) {
+          try { mqttClient.subscribe(presenceTopic(u), { qos: 0 }); } catch (e) {}
+        });
+        // сначала забираем облако, потом пушим своё
+        pullCloudSync();
+        setTimeout(function () { pushCloudSync(); }, 800);
+        setTimeout(function () { pullCloudSync(); refreshOnlineUi(); }, 2000);
+        publishPresence(true);
+        if (presenceTimer) clearInterval(presenceTimer);
+        presenceTimer = setInterval(function () {
+          publishPresence(true);
+          pullCloudSync();
+          pushCloudSync();
+        }, 15000);
+      });
+
+      mqttClient.on('message', function (topic, buf) {
+        var text = '';
+        try { text = buf.toString(); } catch (e) { return; }
+
+        // синхронизация аватара/баннера/профиля (не всегда JSON)
+        if (topic.indexOf(TOPIC + '/avatar/') === 0 ||
+            topic.indexOf(TOPIC + '/banner/') === 0 ||
+            topic.indexOf(TOPIC + '/sync/') === 0) {
+          handleCloudSyncMessage(topic, text);
+          return;
+        }
+
+        var data;
+        try { data = JSON.parse(text); } catch (e) { return; }
+        if (topic === callTopic(myUsername)) {
+          handleCallSignal(data);
+          return;
+        }
+        if (topic.indexOf(TOPIC + '/presence/') === 0) {
+          var user = topic.split('/').pop();
+          if (user === myUsername) return;
+          if (data && data.online) onlineMap[user] = Date.now();
+          else delete onlineMap[user];
+          updateChatStatus(user, !!(data && data.online));
+          renderChats();
+          return;
+        }
+        if (topic === inboxTopic(myUsername)) handleIncoming(data);
+      });
+
+      mqttClient.on('reconnect', function () {
+        mqttOnline = false;
+        setStatus('переподключение…', false);
+      });
+      mqttClient.on('close', function () {
+        mqttOnline = false;
+        setStatus('переподключение…', false);
+      });
+      mqttClient.on('offline', function () {
+        mqttOnline = false;
+        setStatus('переподключение…', false);
+      });
+      mqttClient.on('error', function () {
+        mqttOnline = false;
+        setStatus('переподключение…', false);
+      });
+    }
+
+    connectNext();
+    window.addEventListener('beforeunload', function () {
+      saveProfile();
+      try { publishPresence(false); } catch (e) {}
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        saveProfile();
+        try { pushCloudSync(); } catch (e) {}
+      }
+      if (document.visibilityState === 'visible' && myUsername) {
+        if (!mqttClient || !mqttClient.connected) initMqtt();
+        else {
+          pullCloudSync();
+          pushCloudSync();
+          publishPresence(true);
+        }
+        refreshOnlineUi();
+        renderAll();
+      }
+    });
+  }
+
+  function publishPresence(online) {
+    if (!mqttClient || !mqttClient.connected || !myUsername) return;
+    mqttClient.publish(presenceTopic(myUsername), JSON.stringify({
+      online: !!online, name: myName, user: myUsername, t: Date.now()
+    }), { qos: 0, retain: true });
+  }
+
+  function mqttSend(toUser, payload) {
+    if (!mqttClient || !mqttClient.connected) {
+      toast('Нет сети — сохранено только у вас');
+      return false;
+    }
+    mqttClient.publish(inboxTopic(toUser), JSON.stringify(payload), { qos: 1 });
+    return true;
+  }
+
+  function ensureChat(id, name) {
+    id = sanitizeUsername(id) || id;
+    if (!chats[id]) {
+      chats[id] = { name: name || id, messages: [], lastTime: Date.now(), unread: 0, wallpaper: '' };
+    } else if (name) {
+      chats[id].name = name;
+    }
+    if (!contacts[id]) {
+      contacts[id] = { name: chats[id].name, added: Date.now() };
+      saveContacts();
+    }
+    if (mqttClient && mqttClient.connected) {
+      try { mqttClient.subscribe(presenceTopic(id), { qos: 0 }); } catch (e) {}
+    }
+    saveChats();
+    return id;
+  }
+
+  function connectTo(user, name) {
+    var id = ensureChat(user, name || user);
+    if (id === myUsername) { toast('Это вы'); return; }
+    renderAll();
+    openChat(id);
+    mqttSend(id, { type: 'intro', from: myUsername, name: myName, time: Date.now() });
+    toast(mqttOnline ? ('Чат с @' + id) : 'Нет сети — откроется после подключения');
+  }
+
+  function updateChatStatus(user, online) {
+    if (currentChat === user) {
+      var el = $('chat-status');
+      el.textContent = online ? 'в сети' : 'офлайн';
+      el.classList.toggle('online', !!online);
+    }
+  }
+
+  function isOnline(user) {
+    return !!(onlineMap[user] && Date.now() - onlineMap[user] < 45000);
+  }
+
+  // ---- messages ----
+  function handleIncoming(data) {
+    if (!data) return;
+    var from = sanitizeUsername(data.from);
+    if (!from || from === myUsername) return;
+
+    if (data.type === 'intro') {
+      ensureChat(from, data.name);
+      contacts[from] = { name: data.name || contacts[from] && contacts[from].name || from, added: (contacts[from] && contacts[from].added) || Date.now() };
+      saveContacts();
+      renderAll();
+      if (currentChat === from) {
+        $('chat-name').textContent = chats[from].name;
+        $('chat-avatar').textContent = initials(chats[from].name);
+      }
+      return;
+    }
+
+    var msgId = data.id || (String(data.time) + '_' + from);
+    ensureChat(from, data.name);
+    if ((chats[from].messages || []).some(function (m) { return m.id === msgId; })) return;
+
+    var msg = {
+      id: msgId,
+      from: 'in',
+      type: data.type || 'text',
+      text: data.text || '',
+      data: data.data || null,
+      time: data.time || Date.now()
+    };
+    chats[from].messages.push(msg);
+    chats[from].lastTime = msg.time;
+    if (currentChat !== from) chats[from].unread = (chats[from].unread || 0) + 1;
+    saveChats();
+    renderChats();
+    if (currentChat === from) appendMessage(msg);
+  }
+
+  function sendMessage(type, text, data) {
+    if (!currentChat) return;
+    var msg = {
+      id: myUsername + '_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6),
+      from: 'out',
+      type: type,
+      text: text || '',
+      data: data || null,
+      time: Date.now()
+    };
+    chats[currentChat].messages.push(msg);
+    chats[currentChat].lastTime = msg.time;
+    saveChats();
+    appendMessage(msg);
+    renderChats();
+    mqttSend(currentChat, {
+      id: msg.id,
+      type: type,
+      text: msg.text,
+      data: msg.data,
+      time: msg.time,
+      from: myUsername,
+      name: myName
+    });
+  }
+
+  function appendMessage(msg) {
+    var box = $('messages');
+    var div = document.createElement('div');
+    if (msg.type === 'system') {
+      div.className = 'msg system';
+      div.textContent = msg.text;
+    } else {
+      div.className = 'msg ' + msg.from;
+      var html = '';
+      if (msg.type === 'image' && msg.data) html += '<img src="' + msg.data + '" loading="lazy">';
+      else if (msg.type === 'video' && msg.data) html += '<video src="' + msg.data + '" controls playsinline></video>';
+      else if (msg.type === 'circle' && msg.data) html += '<video class="circle-video" src="' + msg.data + '" controls playsinline></video>';
+      else if (msg.type === 'voice' && msg.data) {
+        var waves = '', i;
+        for (i = 0; i < 16; i++) waves += '<span style="height:' + (8 + Math.random() * 16) + 'px"></span>';
+        html += '<div class="voice"><button type="button" class="play" data-src="' + msg.data + '">▶</button><div class="wave">' + waves + '</div></div>';
+      }
+      if (msg.text) html += '<span>' + escapeHtml(msg.text) + '</span>';
+      html += '<span class="time">' + formatTime(msg.time) + '</span>';
+      div.innerHTML = html;
+      var playBtn = div.querySelector('.play');
+      if (playBtn) {
+        playBtn.onclick = function () {
+          var a = new Audio(playBtn.getAttribute('data-src'));
+          playBtn.textContent = '⏸';
+          a.play();
+          a.onended = function () { playBtn.textContent = '▶'; };
+        };
+      }
+    }
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // ---- render ----
+  function switchTab(tab) {
+    document.querySelectorAll('.bottom-nav button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab') === tab);
+    });
+    $('pane-chats').style.display = tab === 'chats' ? '' : 'none';
+    $('pane-contacts').style.display = tab === 'contacts' ? '' : 'none';
+    $('pane-settings').style.display = tab === 'settings' ? '' : 'none';
+    if (tab === 'chats') renderChats();
+    if (tab === 'contacts') renderContacts();
+    if (tab === 'settings') renderSettings();
+  }
+
+  function renderAll() { renderChats(); renderContacts(); }
+
+  function renderChats() {
+    var list = $('pane-chats');
+    var ids = Object.keys(chats).sort(function (a, b) {
+      return (chats[b].lastTime || 0) - (chats[a].lastTime || 0);
+    });
+    if (!ids.length) {
+      list.innerHTML = '<div class="empty"><div class="icon">💬</div><div>Нет чатов</div><div style="font-size:13px">Контакты → добавьте юзернейм друга</div></div>';
+      return;
+    }
+    list.innerHTML = ids.map(function (id) {
+      var c = chats[id];
+      var last = c.messages && c.messages.length ? c.messages[c.messages.length - 1] : null;
+      var preview = 'Нет сообщений';
+      if (last) {
+        if (last.type === 'text') preview = last.text;
+        else if (last.type === 'image') preview = '📷 Фото';
+        else if (last.type === 'video') preview = '🎬 Видео';
+        else if (last.type === 'voice') preview = '🎤 Голосовое';
+        else if (last.type === 'circle') preview = '⭕ Кружок';
+        else preview = last.text || '';
+      }
+      var online = isOnline(id);
+      return '<div class="row-item ' + (currentChat === id ? 'active' : '') + '" data-open-chat="' + escapeHtml(id) + '">' +
+        '<div class="avatar">' + initials(c.name) + (online ? '<span class="dot"></span>' : '') + '</div>' +
+        '<div class="meta"><div class="top"><span class="name">' + escapeHtml(c.name) + '</span><span class="time">' + (last ? formatTime(last.time) : '') + '</span></div>' +
+        '<div class="last">' + escapeHtml(preview) + '</div></div>' +
+        (c.unread ? '<div class="badge">' + c.unread + '</div>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  function renderContacts() {
+    var list = $('pane-contacts');
+    var id;
+    for (id in chats) {
+      if (!Object.prototype.hasOwnProperty.call(chats, id)) continue;
+      if (!contacts[id]) contacts[id] = { name: chats[id].name, added: chats[id].lastTime || Date.now() };
+    }
+    var ids = Object.keys(contacts).sort(function (a, b) {
+      return String(contacts[a].name || '').localeCompare(String(contacts[b].name || ''), 'ru');
+    });
+    var html = '<div style="padding:10px 14px;display:flex;gap:8px">' +
+      '<button type="button" id="btn-contacts-add" style="flex:1;padding:10px;border:none;border-radius:10px;background:var(--accent);color:#fff;font-weight:600">➕ Добавить</button>' +
+      '<button type="button" id="btn-contacts-scan" style="flex:1;padding:10px;border:none;border-radius:10px;background:var(--bg3);color:var(--text);font-weight:600">📷 QR</button>' +
+      '</div>';
+    if (!ids.length) {
+      html += '<div class="empty"><div class="icon">👥</div><div>Нет контактов</div></div>';
+    } else {
+      html += ids.map(function (uid) {
+        var c = contacts[uid];
+        var online = isOnline(uid);
+        return '<div class="row-item" data-open-chat="' + escapeHtml(uid) + '">' +
+          '<div class="avatar">' + initials(c.name) + (online ? '<span class="dot"></span>' : '') + '</div>' +
+          '<div class="meta"><div class="name">' + escapeHtml(c.name || uid) + '</div>' +
+          '<div class="last">@' + escapeHtml(uid) + (online ? ' · в сети' : '') + '</div></div></div>';
+      }).join('');
+    }
+    list.innerHTML = html;
+    var ba = $('btn-contacts-add'); if (ba) ba.onclick = function () { openModal('add-modal'); };
+    var bs = $('btn-contacts-scan'); if (bs) bs.onclick = startScanner;
+  }
+
+  function renderSettings() {
+    $('pane-settings').innerHTML =
+      '<div class="settings-section">Аккаунт</div>' +
+      '<div class="settings-item" id="set-profile"><div class="icon-box">👤</div><div class="label">Профиль</div><div class="value">' + escapeHtml(myName) + '</div></div>' +
+      '<div class="settings-item" id="set-qr"><div class="icon-box">📱</div><div class="label">Мой QR / @' + escapeHtml(myUsername) + '</div></div>' +
+      '<div class="settings-item" id="set-install"><div class="icon-box">📲</div><div class="label">На экран «Домой»</div></div>' +
+      '<div class="settings-section">Оформление</div>' +
+      '<div class="settings-item" id="set-theme"><div class="icon-box">🎨</div><div class="label">Тема</div><div class="value">' + escapeHtml(settings.theme || 'default') + '</div></div>' +
+      '<div class="settings-item" id="set-wp"><div class="icon-box">🖼️</div><div class="label">Обои по умолчанию</div></div>' +
+      '<div class="settings-section">Связь</div>' +
+      '<div class="settings-item" id="set-add"><div class="icon-box">➕</div><div class="label">Добавить по юзернейму</div></div>' +
+      '<div class="settings-item" id="set-scan"><div class="icon-box">📷</div><div class="label">Сканировать QR</div></div>' +
+      '<div style="padding:14px;font-size:12px;color:var(--text2);line-height:1.45">Глобальный чат через MQTT. Оба должны быть онлайн. Юзернейм вводится латиницей.</div>';
+
+    $('set-profile').onclick = openProfile;
+    $('set-qr').onclick = showMyQR;
+    $('set-install').onclick = promptInstall;
+    $('set-theme').onclick = openThemePicker;
+    $('set-wp').onclick = function () { wpGlobal = true; openWallpaperModal(); };
+    $('set-add').onclick = function () { openModal('add-modal'); };
+    $('set-scan').onclick = startScanner;
+  }
+
+  function openChat(id) {
+    currentChat = id;
+    var c = chats[id];
+    if (!c) return;
+    $('sidebar').classList.add('hidden');
+    $('chat-area').classList.add('active');
+    $('chat-name').textContent = c.name;
+    $('chat-avatar').textContent = initials(c.name);
+    updateChatStatus(id, isOnline(id));
+    c.unread = 0;
+    saveChats();
+    renderChats();
+    applyChatWallpaper();
+    var box = $('messages');
+    box.innerHTML = '';
+    (c.messages || []).forEach(appendMessage);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function closeChat() {
+    currentChat = null;
+    $('sidebar').classList.remove('hidden');
+    $('chat-area').classList.remove('active');
+    renderChats();
+  }
+
+  function applyChatWallpaper() {
+    var box = $('messages');
+    var wp = (currentChat && chats[currentChat] && chats[currentChat].wallpaper) || settings.globalWallpaper || '';
+    if (!wp) { box.style.backgroundImage = ''; box.style.background = 'var(--bg)'; return; }
+    if (wp.indexOf('data:') === 0 || wp.indexOf('http') === 0) {
+      box.style.backgroundImage = 'url(' + wp + ')';
+      box.style.backgroundSize = 'cover';
+    } else {
+      var preset = WALLPAPERS.filter(function (w) { return w.id === wp; })[0];
+      box.style.backgroundImage = '';
+      box.style.background = preset ? preset.css : 'var(--bg)';
+    }
+  }
+
+  // ---- media ----
+  function hideCircleOverlay() {
+    var ov = $('circle-overlay');
+    if (ov) ov.classList.remove('show');
+    var v = $('circle-preview');
+    if (v) {
+      try { v.pause(); } catch (e) {}
+      v.srcObject = null;
+    }
+  }
+
+  function startRecording(mode) {
+    if (isRecording) return;
+    recordMode = mode;
+    var constraints = mode === 'circle'
+      ? { video: { facingMode: 'user', width: 480, height: 480 }, audio: true }
+      : { audio: true };
+    navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
+      recordStream = stream;
+      recordedChunks = [];
+      var mime = mode === 'circle'
+        ? (MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm')
+        : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg');
+      try {
+        mediaRecorder = new MediaRecorder(stream, { mimeType: mime });
+      } catch (e) {
+        mediaRecorder = new MediaRecorder(stream);
+      }
+      mediaRecorder.ondataavailable = function (e) { if (e.data && e.data.size) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = function () {
+        if (recordStream) {
+          recordStream.getTracks().forEach(function (t) { t.stop(); });
+          recordStream = null;
+        }
+        hideCircleOverlay();
+        if (!recordedChunks.length) {
+          resetInputBar();
+          return;
+        }
+        var blob = new Blob(recordedChunks, { type: mime });
+        blobToBase64(blob).then(function (b64) {
+          sendMessage(mode === 'voice' ? 'voice' : 'circle', '', b64);
+          resetInputBar();
+        });
+      };
+      mediaRecorder.start(200);
+      isRecording = true;
+      recordStart = Date.now();
+      showRecordingUI(mode, stream);
+    }).catch(function () {
+      toast('Нет доступа к ' + (mode === 'circle' ? 'камере' : 'микрофону'));
+    });
+  }
+
+  function stopRecording() {
+    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch (e) {}
+    }
+    isRecording = false;
+  }
+  function cancelRecording() {
+    recordedChunks = [];
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch (e) {}
+    }
+    if (recordStream) {
+      recordStream.getTracks().forEach(function (t) { t.stop(); });
+      recordStream = null;
+    }
+    mediaRecorder = null;
+    isRecording = false;
+    hideCircleOverlay();
+    resetInputBar();
+  }
+  function showRecordingUI(mode, stream) {
+    if (mode === 'circle') {
+      var ov = $('circle-overlay');
+      var video = $('circle-preview');
+      if (ov && video) {
+        video.srcObject = stream;
+        video.muted = true;
+        video.playsInline = true;
+        video.play().catch(function () {});
+        ov.classList.add('show');
+        $('circle-ok').onclick = stopRecording;
+        $('circle-cancel').onclick = cancelRecording;
+      }
+    }
+    $('input-bar').innerHTML =
+      '<div class="recording"><span class="dot"></span> Запись ' + (mode === 'circle' ? 'кружка' : 'голоса') + '… <span id="rec-timer">0:00</span></div>' +
+      '<button type="button" class="send" id="btn-rec-ok" style="background:var(--green)">✓</button>' +
+      '<button type="button" id="btn-rec-cancel" style="color:var(--red)">✕</button>';
+    $('btn-rec-ok').onclick = stopRecording;
+    $('btn-rec-cancel').onclick = cancelRecording;
+    var timer = setInterval(function () {
+      if (!isRecording) { clearInterval(timer); return; }
+      var s = Math.floor((Date.now() - recordStart) / 1000);
+      var el = $('rec-timer');
+      if (el) el.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      var ct = $('circle-timer');
+      if (ct) ct.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      if (mode === 'circle' && s >= 60) stopRecording();
+    }, 400);
+  }
+  function resetInputBar() {
+    hideCircleOverlay();
+    $('input-bar').innerHTML =
+      '<button type="button" id="btn-attach" title="Файл" aria-label="Файл">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>' +
+      '</button>' +
+      '<input type="file" id="file-input" accept="image/*,video/*" hidden>' +
+      '<input type="file" id="photo-input" accept="image/*" capture="environment" hidden>' +
+      '<textarea id="msg-input" rows="1" placeholder="Сообщение..."></textarea>' +
+      '<button type="button" id="btn-photo" title="Фото" aria-label="Фото">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>' +
+      '</button>' +
+      '<button type="button" id="btn-voice" title="Голосовое" aria-label="Голосовое">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>' +
+      '</button>' +
+      '<button type="button" class="send" id="btn-send" disabled title="Отправить" aria-label="Отправить">' +
+        '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>' +
+      '</button>';
+    bindInputEvents();
+  }
+
+  // ---- qr ----
+  function showMyQR() {
+    if (!myUsername) { toast('Нет юзернейма'); return; }
+    var box = $('qrcode');
+    box.innerHTML = '';
+    $('qr-name').textContent = myName + ' · @' + myUsername;
+    $('my-peer-id').textContent = '@' + myUsername;
+    try {
+      new QRCode(box, {
+        text: JSON.stringify({ a: 'tb66', n: myName, id: myUsername }),
+        width: 240, height: 240,
+        colorDark: '#0e1621', colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    } catch (e) { toast('Ошибка QR'); }
+    openModal('qr-modal');
+  }
+  function copyMyId() {
+    if (!myUsername) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(myUsername).then(function () { toast('Скопировано: ' + myUsername); });
+    } else toast(myUsername);
+  }
+  function startScanner() {
+    openModal('scan-modal');
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      scannerStream = stream;
+      var video = $('scanner-video');
+      video.srcObject = stream;
+      video.play();
+      var canvas = $('scanner-canvas');
+      var ctx = canvas.getContext('2d');
+      function scan() {
+        if (!scannerStream) return;
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0);
+          var imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          var code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'dontInvert' });
+          if (code && code.data) {
+            try {
+              var data = JSON.parse(code.data);
+              if (data.a === 'tb66' && data.id) {
+                stopScanner();
+                connectTo(data.id, data.n);
+                return;
+              }
+            } catch (e) {
+              var plain = sanitizeUsername(code.data);
+              if (plain.length >= 3) { stopScanner(); connectTo(plain); return; }
+            }
+          }
+        }
+        scannerAnim = requestAnimationFrame(scan);
+      }
+      scan();
+    }).catch(function () {
+      toast('Нет доступа к камере');
+      closeModal('scan-modal');
+    });
+  }
+  function stopScanner() {
+    if (scannerAnim) cancelAnimationFrame(scannerAnim);
+    if (scannerStream) {
+      scannerStream.getTracks().forEach(function (t) { t.stop(); });
+      scannerStream = null;
+    }
+    $('scanner-video').srcObject = null;
+    closeModal('scan-modal');
+  }
+
+  // ---- profile / theme / wallpaper ----
+  function applyTheme() {
+    var t = THEMES[settings.theme] || THEMES.default;
+    var r = document.documentElement.style;
+    r.setProperty('--bg', t.bg);
+    r.setProperty('--bg2', t.bg2);
+    r.setProperty('--bg3', t.bg3);
+    r.setProperty('--accent', t.accent);
+    r.setProperty('--out', t.out);
+    r.setProperty('--in', t.in);
+  }
+  function openThemePicker() {
+    var names = Object.keys(THEMES);
+    var pick = prompt('Тема: ' + names.join(', '), settings.theme || 'default');
+    if (pick && THEMES[pick]) {
+      settings.theme = pick;
+      saveSettings();
+      applyTheme();
+      toast('Тема: ' + pick);
+      renderSettings();
+    }
+  }
+  function openWallpaperModal() {
+    var grid = $('wallpaper-grid');
+    var current = wpGlobal ? settings.globalWallpaper : (currentChat && chats[currentChat] && chats[currentChat].wallpaper) || '';
+    grid.innerHTML = WALLPAPERS.map(function (w) {
+      return '<div class="' + (current === w.id ? 'active' : '') + '" style="background:' + w.css + '" data-wp="' + w.id + '"></div>';
+    }).join('');
+    openModal('wallpaper-modal');
+  }
+  function setChatWallpaper(id) {
+    if (wpGlobal) {
+      settings.globalWallpaper = id;
+      saveSettings();
+      toast('Обои по умолчанию');
+    } else if (currentChat) {
+      chats[currentChat].wallpaper = id;
+      saveChats();
+      applyChatWallpaper();
+      toast('Обои чата');
+    }
+    closeModal('wallpaper-modal');
+  }
+
+  function applyMyAvatarUI() {
+    var letter = initials(myName);
+    var side = $('my-avatar');
+    if (myAvatar) side.innerHTML = '<img src="' + myAvatar + '" style="width:100%;height:100%;object-fit:cover;border-radius:50%">';
+    else side.textContent = letter;
+    var letterEl = $('profile-avatar-letter');
+    var imgEl = $('profile-avatar-img');
+    if (myAvatar) {
+      letterEl.style.display = 'none';
+      imgEl.style.display = 'block';
+      imgEl.src = myAvatar;
+    } else {
+      letterEl.style.display = 'block';
+      letterEl.textContent = letter;
+      imgEl.style.display = 'none';
+    }
+  }
+  function applyMyBannerUI() {
+    var b = $('profile-banner');
+    if (myBanner) {
+      b.style.backgroundImage = 'url(' + myBanner + ')';
+      b.style.backgroundSize = 'cover';
+      b.style.backgroundPosition = 'center';
+    } else {
+      b.style.backgroundImage = '';
+      b.style.background = 'linear-gradient(135deg,#1a6b9a,#2aabee)';
+    }
+  }
+
+  // ---- image editor (avatar / banner) ----
+  var imgEdit = {
+    mode: 'avatar',
+    img: null,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    outW: 512,
+    outH: 512
+  };
+
+  function openImageEditor(mode, file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var image = new Image();
+      image.onload = function () {
+        imgEdit.mode = mode;
+        imgEdit.img = image;
+        imgEdit.zoom = 1;
+        imgEdit.panX = 0;
+        imgEdit.panY = 0;
+        if (mode === 'avatar') {
+          imgEdit.outW = 320;
+          imgEdit.outH = 320;
+          $('img-edit-title').textContent = 'Обрезка аватара';
+        } else {
+          imgEdit.outW = 900;
+          imgEdit.outH = 320;
+          $('img-edit-title').textContent = 'Обрезка баннера';
+        }
+        $('img-zoom').value = 100;
+        $('img-pan-x').value = 0;
+        $('img-pan-y').value = 0;
+        $('img-zoom-val').textContent = '100%';
+        drawImageEditor();
+        openModal('img-edit-modal');
+      };
+      image.onerror = function () { toast('Не удалось открыть фото'); };
+      image.src = reader.result;
+    };
+    reader.onerror = function () { toast('Не удалось прочитать файл'); };
+    reader.readAsDataURL(file);
+  }
+
+  function drawImageEditor() {
+    var canvas = $('img-edit-canvas');
+    if (!canvas || !imgEdit.img) return;
+    var stageW = 320;
+    var stageH = imgEdit.mode === 'avatar' ? 320 : 140;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(stageW * dpr);
+    canvas.height = Math.round(stageH * dpr);
+    canvas.style.width = stageW + 'px';
+    canvas.style.height = stageH + 'px';
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0a1018';
+    ctx.fillRect(0, 0, stageW, stageH);
+
+    var img = imgEdit.img;
+    var baseScale = Math.max(stageW / img.width, stageH / img.height);
+    var scale = baseScale * imgEdit.zoom;
+    var dw = img.width * scale;
+    var dh = img.height * scale;
+    var maxPanX = Math.max(0, (dw - stageW) / 2);
+    var maxPanY = Math.max(0, (dh - stageH) / 2);
+    var ox = (stageW - dw) / 2 + (imgEdit.panX / 50) * maxPanX;
+    var oy = (stageH - dh) / 2 + (imgEdit.panY / 50) * maxPanY;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, ox, oy, dw, dh);
+
+    // затемнение вне области обрезки
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    if (imgEdit.mode === 'avatar') {
+      ctx.beginPath();
+      ctx.rect(0, 0, stageW, stageH);
+      ctx.arc(stageW / 2, stageH / 2, Math.min(stageW, stageH) / 2 - 2, 0, Math.PI * 2, true);
+      ctx.fill();
+      ctx.strokeStyle = '#2aabee';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(stageW / 2, stageH / 2, Math.min(stageW, stageH) / 2 - 2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      var pad = 0;
+      // рамка на весь холст = область кропа
+      ctx.strokeStyle = '#2aabee';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(2, 2, stageW - 4, stageH - 4);
+    }
+  }
+
+  function exportImageEditor() {
+    if (!imgEdit.img) return null;
+    var out = document.createElement('canvas');
+    out.width = imgEdit.outW;
+    out.height = imgEdit.outH;
+    var ctx = out.getContext('2d');
+    var img = imgEdit.img;
+    var baseScale = Math.max(imgEdit.outW / img.width, imgEdit.outH / img.height);
+    var scale = baseScale * imgEdit.zoom;
+    var dw = img.width * scale;
+    var dh = img.height * scale;
+    var maxPanX = Math.max(0, (dw - imgEdit.outW) / 2);
+    var maxPanY = Math.max(0, (dh - imgEdit.outH) / 2);
+    var ox = (imgEdit.outW - dw) / 2 + (imgEdit.panX / 50) * maxPanX;
+    var oy = (imgEdit.outH - dh) / 2 + (imgEdit.panY / 50) * maxPanY;
+    ctx.fillStyle = '#0e1621';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, ox, oy, dw, dh);
+
+    // JPEG компактнее — лучше сохраняется
+    var q = imgEdit.mode === 'avatar' ? 0.85 : 0.82;
+    if (imgEdit.mode === 'avatar') {
+      var masked = document.createElement('canvas');
+      masked.width = out.width;
+      masked.height = out.height;
+      var mctx = masked.getContext('2d');
+      mctx.beginPath();
+      mctx.arc(out.width / 2, out.height / 2, out.width / 2, 0, Math.PI * 2);
+      mctx.closePath();
+      mctx.clip();
+      mctx.drawImage(out, 0, 0);
+      return masked.toDataURL('image/jpeg', q);
+    }
+    return out.toDataURL('image/jpeg', q);
+  }
+  function openProfile() {
+    applyMyAvatarUI();
+    applyMyBannerUI();
+    $('profile-name').textContent = myName || '—';
+    $('profile-user').textContent = '@' + (myUsername || '—');
+    $('profile-status').textContent = ($('my-status') && $('my-status').textContent) || '—';
+    openModal('profile-modal');
+  }
+
+  function isIOS() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  function isStandalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+  function promptInstall() {
+    if (isStandalone()) {
+      toast('Уже установлено как приложение');
+      return;
+    }
+    if (deferredInstall) {
+      deferredInstall.prompt();
+      deferredInstall.userChoice.then(function () {
+        deferredInstall = null;
+        $('install-banner').classList.remove('show');
+      });
+      return;
+    }
+    if (isIOS()) {
+      // iOS не даёт программную установку — только через Safari Share
+      toast('iPhone: Поделиться → На экран «Домой»');
+      try { window.location.href = 'install-ios.html'; } catch (e) {}
+      return;
+    }
+    toast('Меню браузера → Установить приложение');
+  }
+
+  // ---- input ----
+  function bindInputEvents() {
+    var input = $('msg-input');
+    var sendBtn = $('btn-send');
+    if (!input) return;
+    input.oninput = function () {
+      sendBtn.disabled = !input.value.trim();
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    };
+    input.onkeydown = function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        doSend();
+      }
+    };
+    sendBtn.onclick = doSend;
+    $('btn-attach').onclick = function () { $('file-input').click(); };
+    $('file-input').onchange = function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.type.indexOf('image/') === 0) {
+        resizeImage(file, 1280, 0.82).then(function (b64) { sendMessage('image', '', b64); });
+      } else if (file.type.indexOf('video/') === 0) {
+        blobToBase64(file).then(function (b64) { sendMessage('video', '', b64); });
+      }
+      e.target.value = '';
+    };
+    $('btn-photo').onclick = function () { $('photo-input').click(); };
+    $('photo-input').onchange = function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      resizeImage(file, 1280, 0.82).then(function (b64) {
+        sendMessage('image', '', b64);
+      }).catch(function () { toast('Не удалось сделать фото'); });
+      e.target.value = '';
+    };
+    $('btn-voice').onclick = function () { startRecording('voice'); };
+  }
+  function doSend() {
+    var input = $('msg-input');
+    var text = (input.value || '').trim();
+    if (!text) return;
+    sendMessage('text', text);
+    input.value = '';
+    input.style.height = 'auto';
+    $('btn-send').disabled = true;
+  }
+
+  // ---- events ----
+  function bindStaticEvents() {
+    $('btn-go-login').onclick = function () { showAuthStep('step-login-method'); };
+    $('btn-go-register').onclick = function () { showAuthStep('step-reg-method'); };
+
+    $('btn-login-method-back').onclick = function () { showAuthStep('step-welcome'); };
+    $('btn-reg-method-back').onclick = function () { showAuthStep('step-welcome'); };
+
+    $('btn-login-user').onclick = function () { showAuthStep('step-login'); };
+    $('btn-reg-user').onclick = function () { showAuthStep('step-register'); };
+
+    $('btn-login-phone').onclick = function () {
+      phoneMode = 'login';
+      $('phone-name').style.display = 'none';
+      $('phone-hint').textContent = 'На номер придёт код для входа.';
+      showAuthStep('step-phone');
+    };
+    $('btn-reg-phone').onclick = function () {
+      phoneMode = 'register';
+      $('phone-name').style.display = '';
+      $('phone-hint').textContent = 'На номер придёт SMS с кодом подтверждения.';
+      showAuthStep('step-phone');
+    };
+
+    $('btn-phone-back').onclick = function () {
+      showAuthStep(phoneMode === 'login' ? 'step-login-method' : 'step-reg-method');
+    };
+    $('btn-phone-send').onclick = sendPhoneCode;
+    $('btn-code-verify').onclick = verifyPhoneCode;
+    $('btn-code-back').onclick = function () { showAuthStep('step-phone'); };
+    $('btn-phone-finish').onclick = finishPhoneRegister;
+    $('btn-phone-pass-back').onclick = function () { showAuthStep('step-code'); };
+
+    $('phone-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') sendPhoneCode();
+    });
+
+    $('btn-login-back').onclick = function () { showAuthStep('step-login-method'); };
+    $('btn-reg-back').onclick = function () { showAuthStep('step-reg-method'); };
+    $('btn-login').onclick = loginWithUsername;
+    $('btn-register').onclick = registerWithUsername;
+    $('login-username').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') $('login-password').focus();
+    });
+    $('login-password').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') loginWithUsername();
+    });
+    $('reg-username').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') $('reg-name').focus();
+    });
+    $('reg-name').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') $('reg-password').focus();
+    });
+    $('reg-password').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') $('reg-password2').focus();
+    });
+    $('reg-password2').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') registerWithUsername();
+    });
+    $('phone-pass2').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') finishPhoneRegister();
+    });
+
+    $('my-profile-btn').onclick = openProfile;
+    $('btn-header-qr').onclick = function (e) { e.stopPropagation(); showMyQR(); };
+    $('btn-back').onclick = closeChat;
+    $('btn-call-audio').onclick = function () {
+      if (!currentChat) return toast('Откройте чат');
+      startCall(currentChat, false);
+    };
+    $('btn-call-video').onclick = function () {
+      if (!currentChat) return toast('Откройте чат');
+      startCall(currentChat, true);
+    };
+    $('call-hang').onclick = function () { endCall(true); };
+    $('call-accept').onclick = function () { acceptCall(); };
+    $('call-mute').onclick = function () {
+      if (!localStream) return;
+      mutedMic = !mutedMic;
+      localStream.getAudioTracks().forEach(function (t) { t.enabled = !mutedMic; });
+      $('call-mute').style.background = mutedMic ? 'rgba(229,57,53,.85)' : 'rgba(255,255,255,.14)';
+    };
+    $('call-cam').onclick = function () {
+      if (!localStream) return;
+      camOff = !camOff;
+      localStream.getVideoTracks().forEach(function (t) { t.enabled = !camOff; });
+      $('call-cam').style.background = camOff ? 'rgba(229,57,53,.85)' : 'rgba(255,255,255,.14)';
+      var local = $('call-local');
+      if (local) local.style.opacity = camOff ? '0.35' : '1';
+    };
+    $('btn-chat-wallpaper').onclick = function () { wpGlobal = false; openWallpaperModal(); };
+    $('btn-install').onclick = promptInstall;
+    $('btn-copy-id').onclick = copyMyId;
+    $('btn-scan-cancel').onclick = stopScanner;
+    $('btn-add-user').onclick = function () {
+      var u = sanitizeUsername($('add-user').value);
+      var n = ($('add-name').value || '').trim();
+      if (u.length < 3) { toast('Юзернейм минимум 3 символа'); return; }
+      closeModal('add-modal');
+      connectTo(u, n || u);
+    };
+    $('btn-prof-copy').onclick = copyMyId;
+    $('btn-prof-qr').onclick = function () { closeModal('profile-modal'); showMyQR(); };
+    $('btn-prof-name').onclick = function () {
+      var n = prompt('Новое имя:', myName);
+      if (n === null) return;
+      n = n.trim().slice(0, 24);
+      if (!n) return toast('Пустое имя');
+      myName = n;
+      localStorage.setItem('tb66_name', n);
+      $('my-name').textContent = myName + ' · @' + myUsername;
+      $('profile-name').textContent = n;
+      applyMyAvatarUI();
+      saveProfile();
+      publishPresence(true);
+      pushCloudSync();
+      toast('Имя изменено');
+    };
+    function pickAvatar() { $('avatar-input').click(); }
+    function pickBanner() { $('banner-input').click(); }
+    function clearAvatar() {
+      myAvatar = '';
+      try {
+        localStorage.removeItem('tb66_avatar');
+        if (myUsername) localStorage.removeItem(avKey(myUsername));
+      } catch (e) {}
+      saveProfile();
+      applyMyAvatarUI();
+      pushCloudSync();
+      toast('Аватар сброшен');
+    }
+    function clearBanner() {
+      myBanner = '';
+      try {
+        localStorage.removeItem('tb66_banner');
+        if (myUsername) localStorage.removeItem(bnKey(myUsername));
+      } catch (e) {}
+      saveProfile();
+      applyMyBannerUI();
+      pushCloudSync();
+      toast('Баннер сброшен');
+    }
+
+    $('btn-prof-avatar').onclick = pickAvatar;
+    $('btn-prof-banner').onclick = pickBanner;
+    $('btn-prof-avatar-clear').onclick = clearAvatar;
+    $('btn-prof-banner-clear').onclick = clearBanner;
+    $('btn-banner-edit').onclick = function (e) { e.stopPropagation(); pickBanner(); };
+    $('btn-banner-clear').onclick = function (e) { e.stopPropagation(); clearBanner(); };
+    $('profile-avatar-wrap').onclick = pickAvatar;
+    $('profile-banner').onclick = pickBanner;
+
+    $('btn-wp-custom').onclick = function () { $('wallpaper-input').click(); };
+    $('btn-wp-reset').onclick = function () { setChatWallpaper(''); };
+
+    document.querySelectorAll('[data-close]').forEach(function (btn) {
+      btn.onclick = function () { closeModal(btn.getAttribute('data-close')); };
+    });
+
+    document.querySelectorAll('.bottom-nav button').forEach(function (btn) {
+      btn.onclick = function () { switchTab(btn.getAttribute('data-tab')); };
+    });
+
+    // event delegation for chat list
+    $('pane-chats').onclick = function (e) {
+      var el = e.target.closest('[data-open-chat]');
+      if (el) openChat(el.getAttribute('data-open-chat'));
+    };
+    $('pane-contacts').onclick = function (e) {
+      var el = e.target.closest('[data-open-chat]');
+      if (el) connectTo(el.getAttribute('data-open-chat'));
+    };
+    $('wallpaper-grid').onclick = function (e) {
+      var el = e.target.closest('[data-wp]');
+      if (el) setChatWallpaper(el.getAttribute('data-wp'));
+    };
+
+    $('avatar-input').onchange = function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!f.type || f.type.indexOf('image/') !== 0) { toast('Выберите изображение'); return; }
+      openImageEditor('avatar', f);
+    };
+    $('banner-input').onchange = function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!f.type || f.type.indexOf('image/') !== 0) { toast('Выберите изображение'); return; }
+      openImageEditor('banner', f);
+    };
+
+    $('img-zoom').oninput = function () {
+      imgEdit.zoom = (parseInt($('img-zoom').value, 10) || 100) / 100;
+      $('img-zoom-val').textContent = Math.round(imgEdit.zoom * 100) + '%';
+      drawImageEditor();
+    };
+    $('img-pan-x').oninput = function () {
+      imgEdit.panX = parseInt($('img-pan-x').value, 10) || 0;
+      drawImageEditor();
+    };
+    $('img-pan-y').oninput = function () {
+      imgEdit.panY = parseInt($('img-pan-y').value, 10) || 0;
+      drawImageEditor();
+    };
+    $('img-edit-save').onclick = function () {
+      var b64 = exportImageEditor();
+      if (!b64) { toast('Нет изображения'); return; }
+      if (imgEdit.mode === 'avatar') {
+        myAvatar = b64;
+        saveProfile();
+        applyMyAvatarUI();
+        pushCloudSync();
+        toast('Аватар сохранён и синхронизирован');
+      } else {
+        myBanner = b64;
+        saveProfile();
+        applyMyBannerUI();
+        pushCloudSync();
+        toast('Баннер сохранён и синхронизирован');
+      }
+      closeModal('img-edit-modal');
+      imgEdit.img = null;
+    };
+    $('img-edit-cancel').onclick = function () {
+      closeModal('img-edit-modal');
+      imgEdit.img = null;
+    };
+    $('wallpaper-input').onchange = function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      resizeImage(f, 1200, 0.75).then(function (b64) {
+        if (wpGlobal) { settings.globalWallpaper = b64; saveSettings(); toast('Обои по умолчанию'); }
+        else if (currentChat) { chats[currentChat].wallpaper = b64; saveChats(); applyChatWallpaper(); toast('Обои чата'); }
+        closeModal('wallpaper-modal');
+      }).catch(function () { toast('Ошибка'); });
+      e.target.value = '';
+    };
+
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstall = e;
+      $('install-banner').classList.add('show');
+    });
+  }
+
+  // ---- start ----
+  bindStaticEvents();
+
+  // режим установленного приложения (без панели браузера)
+  if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+    document.body.classList.add('standalone');
+  }
+
+  // Service Worker — офлайн-оболочка приложения
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    });
+  }
+
+  // авто-вход: тот же аккаунт после закрытия браузера
+  if (loadSession()) {
+    applyTheme();
+    enterApp();
+  } else {
+    applyTheme();
+    showAuthStep('step-welcome');
+    var su = localStorage.getItem('tb66_session') || localStorage.getItem('tb66_username') || '';
+    var sn = localStorage.getItem('tb66_name') || '';
+    if (su) {
+      $('login-username').value = su;
+      $('reg-username').value = su;
+    }
+    if (sn) $('reg-name').value = sn;
+  }
+
+  // периодическое сохранение профиля
+  setInterval(function () {
+    if (myUsername) saveProfile();
+  }, 15000);
+
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+})();
+</script>
+</body>
+</html>
